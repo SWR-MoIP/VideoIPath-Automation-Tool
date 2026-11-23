@@ -6,6 +6,7 @@ from typing import Any
 
 from videoipath_automation_tool.apps.preferences.uac.app import UacApp
 from videoipath_automation_tool.apps.preferences.uac.errors import UacRequestError
+from videoipath_automation_tool.apps.preferences.uac.model import UacAuthMethod
 
 
 class TransactionRest:
@@ -84,6 +85,18 @@ def test_transaction_stages_without_network_write(uac_payloads: dict[str, dict[s
     assert rest.post_calls == []
     assert rest.patch_calls == []
     transaction.discard()
+
+
+def test_create_sso_user_includes_empty_password(uac_payloads: dict[str, dict[str, Any]]) -> None:
+    rest = TransactionRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+
+    with app.transaction() as transaction:
+        transaction.create_user("user-sso", auth_method=UacAuthMethod.SSO)
+        result = transaction.commit()
+
+    assert result.ok is True
+    assert rest.post_calls[0][1].data["value"]["password"] == ""
 
 
 def test_user_transaction_continues_after_failure(

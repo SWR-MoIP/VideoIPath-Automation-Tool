@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from videoipath_automation_tool.apps.preferences.uac.model.common import (
     UacAdhocPermissions,
@@ -43,8 +43,13 @@ class UacApiUserWrite(UacApiBaseModel):
     phone: str | None = None
     is_admin: bool | None = Field(default=None, alias="isAdmin")
     home_domain: str | None = Field(default=None, alias="homeDomain")
-    password: str | None = Field(default=None, repr=False)
+    password: str = Field(default="", repr=False)
     permissions: UacUserPermissions | None = None
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def _normalize_password(cls, value: str | None) -> str:
+        return "" if value is None else value
 
 
 class UacApiUser(UacApiBaseModel):

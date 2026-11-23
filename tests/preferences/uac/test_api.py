@@ -73,6 +73,24 @@ def test_auth_method_rejects_unknown_value() -> None:
         UacApiUserWrite(authMethod="kerberos")
 
 
+def test_add_user_includes_empty_default_password(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = FakeRest(uac_payloads)
+    api = UacAPI(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+
+    api.add_user("user-sso", UacApiUserWrite(authMethod=UacAuthMethod.SSO))
+
+    _, request = rest.post_calls[0]
+    assert request.data == {
+        "key": "user-sso",
+        "value": {
+            "authMethod": "sso",
+            "password": "",
+        },
+    }
+
+
 def test_reads_other_uac_sections(uac_payloads: dict[str, dict[str, Any]]) -> None:
     rest = FakeRest(uac_payloads)
     api = UacAPI(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
@@ -103,6 +121,18 @@ def test_update_user_uses_action_and_omits_unset_fields(
         },
     }
     assert "test-password" not in repr(UacApiUserWrite(password="test-password"))
+
+
+def test_update_user_omits_default_password(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = FakeRest(uac_payloads)
+    api = UacAPI(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+
+    api.update_user("user-a", "1-rev-a", UacApiUserWrite(fullName="Updated User"))
+
+    _, request = rest.post_calls[0]
+    assert request.data["value"] == {"fullName": "Updated User"}
 
 
 def test_revision_error_is_translated(

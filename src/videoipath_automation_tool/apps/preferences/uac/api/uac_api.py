@@ -218,7 +218,12 @@ class UacAPI:
         kind: str,
         include_value: bool = True,
     ) -> ResponseV2Post:
-        data = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        data = request.model_dump(
+            mode="json",
+            by_alias=True,
+            exclude_none=True,
+            exclude_unset=action == "updateUser",
+        )
         if not include_value:
             data.pop("value", None)
         body = RequestV2Post(data=data)
