@@ -87,6 +87,125 @@ def test_transaction_stages_without_network_write(uac_payloads: dict[str, dict[s
     transaction.discard()
 
 
+def test_transaction_updates_pending_domain_object_edits(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = TransactionRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    user = app.get_user("user-a")
+    role = app.get_role("role-read")
+    assert user is not None and role is not None
+
+    user.active = False
+    role.description = "Updated role"
+    with app.transaction() as transaction:
+        transaction.update([user, role])
+        result = transaction.commit()
+
+    assert result.ok is True
+    assert transaction.staged == [("user", "update", "user-a"), ("role", "update", "role-read")]
+    assert rest.post_calls[0][1].data["value"] == {"active": False}
+    assert rest.patch_calls[0][1].actions[0].desc == {
+        "label": "Read Access",
+        "desc": "Updated role",
+    }
+
+
+def test_transaction_merges_repeated_updates_for_same_object(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = TransactionRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    user = app.get_user("user-a")
+    assert user is not None
+
+    with app.transaction() as transaction:
+        transaction.update_user(user, active=False)
+        user.description = "Updated later"
+        transaction.update(user)
+        result = transaction.commit()
+
+    assert result.ok is True
+    assert rest.post_calls[0][1].data["value"] == {
+        "active": False,
+        "description": "Updated later",
+    }
+
+
+def test_transaction_updates_pending_domain_and_template_edits(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = TransactionRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    domain = app.get_domain("grp:domain-a")
+    template = app.get_permission_template("template-read")
+    assert domain is not None and template is not None
+
+    domain.name = "Renamed domain"
+    template.description = "Updated template"
+    with app.transaction() as transaction:
+        transaction.update([domain, template])
+        result = transaction.commit()
+
+    assert result.ok is True
+    assert len(rest.patch_calls) == 2
+    domain_action = rest.patch_calls[0][1].actions[0]
+    template_action = rest.patch_calls[1][1].actions[0]
+    assert domain_action.desc == {
+        "label": "Renamed domain",
+        "desc": domain.record.description.description,
+    }
+    assert template_action.desc == {
+        "label": template.record.description.label,
+        "desc": "Updated template",
+    }
+
+
+def test_rebase_preserves_pending_user_intents_after_conflict(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = TransactionRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    user = app.get_user("user-a")
+    assert user is not None
+
+    user.active = False
+    transaction = app.transaction()
+    transaction.update(user)
+    current = uac_payloads["users"]["status"]["userman"]["users"]["_items"][0]
+    current["email"] = "changed@example.invalid"
+
+    conflict_result = transaction.commit()
+    assert conflict_result.failed
+    transaction.rebase()
+    result = transaction.commit()
+
+    assert result.ok is True
+    assert rest.post_calls[0][1].data["value"] == {"active": False}
+
+
+def test_failed_context_transaction_keeps_setter_edit_for_retry(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = TransactionRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    user = app.get_user("user-a")
+    assert user is not None
+
+    user.active = False
+    with app.transaction() as transaction:
+        transaction.update(user)
+        uac_payloads["users"]["status"]["userman"]["users"]["_items"][0]["email"] = "changed@example.invalid"
+        result = transaction.commit()
+
+    assert result.failed
+    assert user.active is False
+    retry = app.transaction()
+    retry.update(user)
+    retry_result = retry.commit(check_conflicts=False)
+    assert retry_result.ok is True
+
+
 def test_create_sso_user_includes_empty_password(uac_payloads: dict[str, dict[str, Any]]) -> None:
     rest = TransactionRest(uac_payloads)
     app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]

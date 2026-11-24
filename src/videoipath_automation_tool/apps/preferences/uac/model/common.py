@@ -1,14 +1,51 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from pydantic import Field
 
-from videoipath_automation_tool.utils.cross_app_models import ApiBaseModel
+from videoipath_automation_tool.utils.cross_app_models import ApiBaseModel, InternalModel
+
+if TYPE_CHECKING:
+    from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSnapshot
+
+_T = TypeVar("_T")
+_STAGED_MISSING = object()
 
 
 class UacApiBaseModel(ApiBaseModel):
     """Base for UAC wire models."""
+
+
+class UacEditableModel(InternalModel, ABC):
+    """Mutable UAC domain view whose setters stage field-level update intents."""
+
+    snapshot: UacSnapshot
+
+    @property
+    @abstractmethod
+    def _edit_kind(self) -> Literal["user", "domain", "role", "permission_template"]:
+        """Snapshot staging namespace for this entity."""
+
+    def _stage(self, field: str, value: Any) -> None:
+        self.snapshot.stage_edit(self._edit_kind, self.id, field, value)
+
+    def _staged(self, field: str) -> Any:
+        return self.snapshot.get_staged_value(self._edit_kind, self.id, field)
+
+    def _staged_or(
+        self,
+        field: str,
+        fallback: Callable[[], _T],
+        *,
+        adapt: Callable[[Any], _T] | None = None,
+    ) -> _T:
+        staged = self._staged(field)
+        if staged is not _STAGED_MISSING:
+            return adapt(staged) if adapt is not None else staged
+        return fallback()
 
 
 class UacDescription(UacApiBaseModel):

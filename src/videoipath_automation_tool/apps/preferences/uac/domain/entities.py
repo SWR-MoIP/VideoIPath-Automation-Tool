@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -19,14 +19,21 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacRolePermissions,
     UacUserPermissions,
 )
+from videoipath_automation_tool.apps.preferences.uac.model.common import UacEditableModel
 from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSnapshot
 from videoipath_automation_tool.utils.cross_app_models import FrozenModel
 from videoipath_automation_tool.utils.cross_app_utils import format_repr
 
 
-class UacUser(FrozenModel):
+class UacUser(UacEditableModel):
+    """Editable user view whose property setters stage changes on the snapshot."""
+
     snapshot: UacSnapshot = Field(exclude=True, repr=False)
     id: str
+
+    @property
+    def _edit_kind(self) -> Literal["user"]:
+        return "user"
 
     @property
     def record(self) -> UacApiUser:
@@ -46,11 +53,19 @@ class UacUser(FrozenModel):
 
     @property
     def active(self) -> bool:
-        return self.record.active
+        return self._staged_or("active", lambda: self.record.active)
+
+    @active.setter
+    def active(self, value: bool) -> None:
+        self._stage("active", value)
 
     @property
     def auth_method(self) -> UacAuthMethod:
-        return self.record.auth_method
+        return self._staged_or("authMethod", lambda: self.record.auth_method)
+
+    @auth_method.setter
+    def auth_method(self, value: UacAuthMethod) -> None:
+        self._stage("authMethod", value)
 
     @property
     def auth_state(self) -> UacAuthState:
@@ -58,43 +73,100 @@ class UacUser(FrozenModel):
 
     @property
     def description(self) -> str:
-        return self.record.description
+        return self._staged_or("description", lambda: self.record.description)
+
+    @description.setter
+    def description(self, value: str) -> None:
+        self._stage("description", value)
 
     @property
     def email(self) -> str:
-        return self.record.email
+        return self._staged_or("email", lambda: self.record.email)
+
+    @email.setter
+    def email(self, value: str) -> None:
+        self._stage("email", value)
 
     @property
     def full_name(self) -> str:
-        return self.record.full_name
+        return self._staged_or("fullName", lambda: self.record.full_name)
+
+    @full_name.setter
+    def full_name(self, value: str) -> None:
+        self._stage("fullName", value)
 
     @property
     def home_domain(self) -> str:
-        return self.record.home_domain
+        return self._staged_or("homeDomain", lambda: self.record.home_domain)
+
+    @home_domain.setter
+    def home_domain(self, value: str) -> None:
+        self._stage("homeDomain", value)
 
     @property
     def is_admin(self) -> bool:
-        return self.record.is_admin
+        return self._staged_or("isAdmin", lambda: self.record.is_admin)
+
+    @is_admin.setter
+    def is_admin(self, value: bool) -> None:
+        self._stage("isAdmin", value)
 
     @property
     def ldap_servers(self) -> UacLdapSelection:
-        return self.record.ldap_servers
+        return self._staged_or(
+            "ldapServers",
+            lambda: self.record.ldap_servers,
+            adapt=lambda value: value.model_copy(deep=True),
+        )
+
+    @ldap_servers.setter
+    def ldap_servers(self, value: UacLdapSelection) -> None:
+        self._stage("ldapServers", value.model_copy(deep=True))
 
     @property
     def no_session(self) -> bool:
-        return self.record.no_session
+        return self._staged_or("noSession", lambda: self.record.no_session)
+
+    @no_session.setter
+    def no_session(self, value: bool) -> None:
+        self._stage("noSession", value)
 
     @property
     def organization(self) -> str:
-        return self.record.organization
+        return self._staged_or("organization", lambda: self.record.organization)
+
+    @organization.setter
+    def organization(self, value: str) -> None:
+        self._stage("organization", value)
 
     @property
     def phone(self) -> str:
-        return self.record.phone
+        return self._staged_or("phone", lambda: self.record.phone)
+
+    @phone.setter
+    def phone(self, value: str) -> None:
+        self._stage("phone", value)
+
+    @property
+    def password(self) -> None:
+        """User passwords are write-only."""
+        return None
+
+    @password.setter
+    def password(self, value: str) -> None:
+        self._stage("password", value)
 
     @property
     def permissions(self) -> UacUserPermissions:
-        return self.record.permissions
+        return self._staged_or(
+            "permissions",
+            lambda: self.record.permissions,
+            adapt=lambda value: value.model_copy(deep=True),
+        )
+
+    @permissions.setter
+    def permissions(self, value: UacUserPermissions) -> None:
+        self._stage("permissions", value.model_copy(deep=True))
 
     @property
     def locale(self) -> str:
@@ -114,9 +186,15 @@ class UacUser(FrozenModel):
     __str__ = __repr__
 
 
-class UacDomain(FrozenModel):
+class UacDomain(UacEditableModel):
+    """Editable security-domain view."""
+
     snapshot: UacSnapshot = Field(exclude=True, repr=False)
     id: str
+
+    @property
+    def _edit_kind(self) -> Literal["domain"]:
+        return "domain"
 
     @property
     def record(self) -> UacApiDomain:
@@ -132,11 +210,19 @@ class UacDomain(FrozenModel):
 
     @property
     def name(self) -> str:
-        return self.descriptor.label
+        return self._staged_or("name", lambda: self.descriptor.label)
+
+    @name.setter
+    def name(self, value: str) -> None:
+        self._stage("name", value)
 
     @property
     def description(self) -> str:
-        return self.descriptor.description
+        return self._staged_or("description", lambda: self.descriptor.description)
+
+    @description.setter
+    def description(self, value: str) -> None:
+        self._stage("description", value)
 
     def __repr__(self) -> str:
         return format_repr(self, id=self.id, name=self.name)
@@ -144,9 +230,15 @@ class UacDomain(FrozenModel):
     __str__ = __repr__
 
 
-class UacRole(FrozenModel):
+class UacRole(UacEditableModel):
+    """Editable domain-role view."""
+
     snapshot: UacSnapshot = Field(exclude=True, repr=False)
     id: str
+
+    @property
+    def _edit_kind(self) -> Literal["role"]:
+        return "role"
 
     @property
     def record(self) -> UacApiRole:
@@ -162,19 +254,39 @@ class UacRole(FrozenModel):
 
     @property
     def name(self) -> str:
-        return self.descriptor.label
+        return self._staged_or("name", lambda: self.descriptor.label)
+
+    @name.setter
+    def name(self, value: str) -> None:
+        self._stage("name", value)
 
     @property
     def description(self) -> str:
-        return self.descriptor.description
+        return self._staged_or("description", lambda: self.descriptor.description)
+
+    @description.setter
+    def description(self, value: str) -> None:
+        self._stage("description", value)
 
     @property
     def permissions(self) -> UacRolePermissions:
-        return self.record.permissions
+        return self._staged_or(
+            "permissions",
+            lambda: self.record.permissions,
+            adapt=lambda value: value.model_copy(deep=True),
+        )
+
+    @permissions.setter
+    def permissions(self, value: UacRolePermissions) -> None:
+        self._stage("permissions", value.model_copy(deep=True))
 
     @property
     def type(self) -> str:
-        return self.record.type
+        return self._staged_or("type", lambda: self.record.type)
+
+    @type.setter
+    def type(self, value: str) -> None:
+        self._stage("type", value)
 
     def __repr__(self) -> str:
         return format_repr(self, id=self.id, name=self.name, type=self.type)
@@ -182,9 +294,15 @@ class UacRole(FrozenModel):
     __str__ = __repr__
 
 
-class UacPermissionTemplate(FrozenModel):
+class UacPermissionTemplate(UacEditableModel):
+    """Editable permission-template view."""
+
     snapshot: UacSnapshot = Field(exclude=True, repr=False)
     id: str
+
+    @property
+    def _edit_kind(self) -> Literal["permission_template"]:
+        return "permission_template"
 
     @property
     def record(self) -> UacApiPermissionTemplate:
@@ -200,15 +318,31 @@ class UacPermissionTemplate(FrozenModel):
 
     @property
     def name(self) -> str:
-        return self.descriptor.label
+        return self._staged_or("name", lambda: self.descriptor.label)
+
+    @name.setter
+    def name(self, value: str) -> None:
+        self._stage("name", value)
 
     @property
     def description(self) -> str:
-        return self.descriptor.description
+        return self._staged_or("description", lambda: self.descriptor.description)
+
+    @description.setter
+    def description(self, value: str) -> None:
+        self._stage("description", value)
 
     @property
     def domain_permissions(self) -> UacDomainPermissions:
-        return self.record.domain_permissions
+        return self._staged_or(
+            "domainPermissions",
+            lambda: self.record.domain_permissions,
+            adapt=lambda value: value.model_copy(deep=True),
+        )
+
+    @domain_permissions.setter
+    def domain_permissions(self, value: UacDomainPermissions) -> None:
+        self._stage("domainPermissions", value.model_copy(deep=True))
 
     def __repr__(self) -> str:
         return format_repr(self, id=self.id, name=self.name)

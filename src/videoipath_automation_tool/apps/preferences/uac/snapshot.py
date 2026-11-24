@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from videoipath_automation_tool.apps.preferences.uac.errors import UacEntityNotFoundError
+import requests
+from pydantic import ValidationError
+
+from videoipath_automation_tool.apps.preferences.uac.errors import UacEntityNotFoundError, UacError
 from videoipath_automation_tool.apps.preferences.uac.model import (
     UacApiDomain,
     UacApiLdapServer,
@@ -12,6 +16,8 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacApiRole,
     UacApiUser,
 )
+from videoipath_automation_tool.apps.preferences.uac.model.common import _STAGED_MISSING
+from videoipath_automation_tool.utils.cross_app_errors import GeneralApiError
 from videoipath_automation_tool.utils.cross_app_utils import format_repr
 
 if TYPE_CHECKING:
@@ -26,10 +32,12 @@ if TYPE_CHECKING:
     )
 
 UacSection = Literal["users", "domains", "roles", "permission_templates", "ldap_servers", "password_policy"]
+_logger = logging.getLogger("videoipath_automation_tool_uac_snapshot")
+_REFRESH_ERRORS = (UacError, GeneralApiError, ValidationError, OSError, requests.RequestException)
 
 
 class UacSnapshot:
-    """Lazily loaded, independently refreshable UAC state."""
+    """Lazy UAC state with read-your-writes staging for editable domain objects."""
 
     def __init__(self, fetcher: UacAPI) -> None:
         self._fetcher = fetcher
@@ -43,6 +51,7 @@ class UacSnapshot:
             "ldap_servers": False,
             "password_policy": False,
         }
+        self._stale_sections: set[UacSection] = set()
         self._fetched_at: dict[UacSection, datetime] = {}
         self._user_detail_loaded = False
         self._users: dict[str, UacApiUser] = {}
@@ -55,6 +64,7 @@ class UacSnapshot:
         self._domain_cache: dict[str, UacDomain] = {}
         self._role_cache: dict[str, UacRole] = {}
         self._template_cache: dict[str, UacPermissionTemplate] = {}
+        self._pending_edits: dict[tuple[str, str], dict[str, Any]] = {}
 
     @property
     def created_at(self) -> datetime:
@@ -69,7 +79,22 @@ class UacSnapshot:
                 if loaded:
                     self.refresh(loaded_section)
             return
-        _REFRESHERS[section](self)
+        try:
+            _REFRESHERS[section](self)
+        except _REFRESH_ERRORS:
+            self._stale_sections.add(section)
+            raise
+
+    def apply_post_commit(self, sections: set[UacSection]) -> list[Exception]:
+        """Best-effort refresh after confirmed writes; failed sections self-heal lazily."""
+        errors: list[Exception] = []
+        for section in sections:
+            try:
+                _REFRESHERS[section](self)
+            except _REFRESH_ERRORS as error:
+                self._stale_sections.add(section)
+                errors.append(error)
+        return errors
 
     # --- Users ---
 
@@ -202,11 +227,58 @@ class UacSnapshot:
 
     __str__ = __repr__
 
+    # --- Pending domain edits (setters -> update()) ---
+
+    def stage_edit(self, kind: str, entity_id: str, field: str, value: Any) -> None:
+        with self._lock:
+            self._pending_edits.setdefault((kind, entity_id), {})[field] = value
+
+    def get_staged_edits(self, kind: str, entity_id: str) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._pending_edits.get((kind, entity_id), {}))
+
+    def get_staged_value(self, kind: str, entity_id: str, field: str) -> Any:
+        with self._lock:
+            edits = self._pending_edits.get((kind, entity_id))
+            if edits is None or field not in edits:
+                return _STAGED_MISSING
+            return edits[field]
+
+    def iter_staged_edits(self, kind: str | None = None) -> list[tuple[str, str, dict[str, Any]]]:
+        with self._lock:
+            return [
+                (current_kind, entity_id, dict(intents))
+                for (current_kind, entity_id), intents in self._pending_edits.items()
+                if kind is None or current_kind == kind
+            ]
+
+    def clear_staged(
+        self,
+        *,
+        kind: str | None = None,
+        entity_id: str | None = None,
+        entity_ids: list[str] | None = None,
+    ) -> None:
+        with self._lock:
+            ids = [entity_id] if entity_id is not None else list(entity_ids) if entity_ids is not None else None
+            if ids is None and kind is None:
+                self._pending_edits.clear()
+                return
+            for key in list(self._pending_edits):
+                current_kind, current_id = key
+                if kind is not None and current_kind != kind:
+                    continue
+                if ids is not None and current_id not in ids:
+                    continue
+                self._pending_edits.pop(key, None)
+
     # --- Internal ---
 
     def _ensure_users(self) -> None:
         if not self._loaded["users"]:
             self._refresh_users()
+        elif "users" in self._stale_sections:
+            self._try_refresh("users")
 
     def _refresh_users(self) -> None:
         with self._lock:
@@ -217,6 +289,8 @@ class UacSnapshot:
     def _ensure_domains(self) -> None:
         if not self._loaded["domains"]:
             self._refresh_domains()
+        elif "domains" in self._stale_sections:
+            self._try_refresh("domains")
 
     def _refresh_domains(self) -> None:
         with self._lock:
@@ -227,6 +301,8 @@ class UacSnapshot:
     def _ensure_roles(self) -> None:
         if not self._loaded["roles"]:
             self._refresh_roles()
+        elif "roles" in self._stale_sections:
+            self._try_refresh("roles")
 
     def _refresh_roles(self) -> None:
         with self._lock:
@@ -237,6 +313,8 @@ class UacSnapshot:
     def _ensure_permission_templates(self) -> None:
         if not self._loaded["permission_templates"]:
             self._refresh_permission_templates()
+        elif "permission_templates" in self._stale_sections:
+            self._try_refresh("permission_templates")
 
     def _refresh_permission_templates(self) -> None:
         with self._lock:
@@ -247,6 +325,8 @@ class UacSnapshot:
     def _ensure_ldap_servers(self) -> None:
         if not self._loaded["ldap_servers"]:
             self._refresh_ldap_servers()
+        elif "ldap_servers" in self._stale_sections:
+            self._try_refresh("ldap_servers")
 
     def _refresh_ldap_servers(self) -> None:
         with self._lock:
@@ -256,6 +336,8 @@ class UacSnapshot:
     def _ensure_password_policy(self) -> None:
         if not self._loaded["password_policy"]:
             self._refresh_password_policy()
+        elif "password_policy" in self._stale_sections:
+            self._try_refresh("password_policy")
 
     def _refresh_password_policy(self) -> None:
         from videoipath_automation_tool.apps.preferences.uac.domain import UacPasswordPolicy
@@ -269,7 +351,15 @@ class UacSnapshot:
     def _mark_loaded(self, section: UacSection) -> None:
         now = datetime.now(UTC)
         self._loaded[section] = True
+        self._stale_sections.discard(section)
         self._fetched_at[section] = now
+
+    def _try_refresh(self, section: UacSection) -> None:
+        try:
+            _REFRESHERS[section](self)
+        except _REFRESH_ERRORS as error:
+            self._stale_sections.add(section)
+            _logger.warning("UAC snapshot: lazy refresh of stale %s section failed: %s", section, error)
 
     def _wrap_user(self, user_id: str) -> UacUser:
         from videoipath_automation_tool.apps.preferences.uac.domain import UacUser

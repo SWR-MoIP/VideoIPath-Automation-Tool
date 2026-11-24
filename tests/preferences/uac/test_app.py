@@ -6,6 +6,8 @@ from typing import Any
 import pytest
 
 from videoipath_automation_tool.apps.preferences.uac.app import UacApp
+from videoipath_automation_tool.apps.preferences.uac.errors import UacRequestError
+from videoipath_automation_tool.apps.preferences.uac.model import UacAuthMethod
 from videoipath_automation_tool.utils.cross_app_errors import ApiCommitConflictError
 
 
@@ -13,17 +15,25 @@ class StatefulRest:
     def __init__(self, payloads: dict[str, dict[str, Any]]) -> None:
         self.payloads = payloads
         self.post_calls: list[tuple[str, Any]] = []
+        self.fail_user_refresh = False
+        self.user_write_completed = False
+        self.fail_user_write = False
 
     def get(self, path: str, **_: Any) -> SimpleNamespace:
         section = _section_for_path(path)
+        if section == "users" and self.fail_user_refresh and self.user_write_completed:
+            raise UacRequestError("Synthetic refresh failure")
         return SimpleNamespace(data=self.payloads[section], header=_header())
 
     def post(self, path: str, body: Any, **_: Any) -> SimpleNamespace:
         self.post_calls.append((path, body))
+        if self.fail_user_write:
+            raise UacRequestError("Synthetic write failure")
         if path.endswith("/updateUser"):
             record = self._user(body.data["key"])
             record.update(body.data["value"])
             record["_rev"] = "2-00000000-0000-4000-8000-000000000010"
+            self.user_write_completed = True
         return SimpleNamespace(data=None, header=_header())
 
     def patch(self, path: str, body: Any, **_: Any) -> SimpleNamespace:
@@ -65,11 +75,48 @@ def test_user_update_uses_snapshot_revision_and_refreshes(
     user = app.get_user("user-a")
     assert user is not None
 
-    updated = app.update_user(user, full_name="Updated User A")
+    result = app.update_user(user, full_name="Updated User A")
 
-    assert updated is user
-    assert updated.full_name == "Updated User A"
-    assert updated.revision.endswith("0010")
+    assert result.ok is True
+    assert user.full_name == "Updated User A"
+    assert user.revision.endswith("0010")
+
+
+def test_keyword_update_preserves_independent_setter_edit(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    app = UacApp(SimpleNamespace(rest=StatefulRest(uac_payloads)))  # type: ignore[arg-type]
+    user = app.get_user("user-a")
+    assert user is not None
+
+    user.active = False
+    app.update_user(user, full_name="Updated separately")
+
+    assert user.active is False
+    result = app.update(user)
+    assert result.ok is True
+
+
+def test_user_setters_auto_commit_with_update(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = StatefulRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    user = app.get_user("user-a")
+    assert user is not None
+
+    user.auth_method = UacAuthMethod.LDAP
+    user.active = False
+    result = app.update(user)
+
+    assert result.ok is True
+    assert rest.post_calls[0][1].data["value"] == {
+        "authMethod": "ldap",
+        "active": False,
+    }
+    assert app.get_user("user-a") is user
+    assert user.auth_method is UacAuthMethod.LDAP
+    assert user.active is False
 
 
 def test_domain_create_returns_refreshed_domain(
@@ -77,8 +124,11 @@ def test_domain_create_returns_refreshed_domain(
 ) -> None:
     app = UacApp(SimpleNamespace(rest=StatefulRest(uac_payloads)))  # type: ignore[arg-type]
 
-    domain = app.create_domain("Site B", "Synthetic domain B")
+    result = app.create_domain("Site B", "Synthetic domain B")
+    domain = app.get_domain("grp:domain-b")
 
+    assert result.ok is True
+    assert domain is not None
     assert domain.id == "grp:domain-b"
     assert domain.name == "Site B"
     assert domain.description == "Synthetic domain B"
@@ -89,6 +139,39 @@ def test_user_update_rejects_empty_change_set(uac_payloads: dict[str, dict[str, 
 
     with pytest.raises(ValueError, match="At least one user field"):
         app.update_user("user-a")
+
+
+def test_auto_update_raises_failure_and_preserves_pending_edit(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = StatefulRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    user = app.get_user("user-a")
+    assert user is not None
+
+    user.active = False
+    rest.fail_user_write = True
+
+    with pytest.raises(UacRequestError, match="Synthetic write failure"):
+        app.update(user)
+
+    assert user.active is False
+    assert len(rest.post_calls) == 1
+
+
+def test_post_write_refresh_failure_does_not_fail_confirmed_write(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = StatefulRest(uac_payloads)
+    rest.fail_user_refresh = True
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    app.get_user("user-a")
+
+    result = app.update_user("user-a", full_name="Updated User A")
+
+    assert result.ok is True
+    assert len(result.refresh_errors) == 1
+    assert len(rest.post_calls) == 1
 
 
 def test_user_update_detects_server_changes_before_write(

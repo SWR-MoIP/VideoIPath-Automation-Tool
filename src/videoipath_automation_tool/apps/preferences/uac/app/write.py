@@ -1,7 +1,10 @@
+"""User-facing UAC writes with domain-object edits, auto-commit, and explicit transactions."""
+
 from __future__ import annotations
 
 import logging
-from typing import Protocol
+from collections.abc import Sequence
+from typing import Any, Protocol
 
 from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
 from videoipath_automation_tool.apps.preferences.uac.domain import (
@@ -23,6 +26,8 @@ from videoipath_automation_tool.apps.preferences.uac.transaction import (
     UacCommitResult,
     UacOperationResult,
     UacTransaction,
+    _is_single_editable,
+    _stage_editable,
 )
 
 
@@ -43,6 +48,31 @@ class UacWriteMixin:
         """Open a staged, non-atomic UAC unit of work."""
         return UacTransaction(self._uac_api, self._get_snapshot(), logger=self._logger)
 
+    def update(
+        self: _HasUacWriteState,
+        obj: Any | Sequence[Any],
+    ) -> UacCommitResult:
+        """Flush pending setter edits through a new auto-committed transaction.
+
+        Accepts a UAC user, domain, role, permission template, or a sequence of those
+        objects. Use :meth:`transaction` with ``transaction.update(...)`` for batched
+        operations.
+        """
+        objects = list(obj) if isinstance(obj, Sequence) and not _is_single_editable(obj) else [obj]
+        if not objects:
+            raise ValueError("Nothing to update.")
+
+        transaction = self.transaction()
+        flushed: list[tuple[str, str]] = []
+        for item in objects:
+            flushed.extend(_stage_editable(transaction, item))
+        if not flushed and len(transaction) == 0:
+            raise ValueError("No pending edits to flush.")
+
+        result = transaction.commit()
+        _raise_failure(result)
+        return result
+
     # --- Users ---
 
     def create_user(
@@ -62,7 +92,7 @@ class UacWriteMixin:
         phone: str = "",
         ldap_servers: UacLdapSelection | None = None,
         permissions: UacUserPermissions | None = None,
-    ) -> UacUser:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.create_user(
                 name,
@@ -82,10 +112,7 @@ class UacWriteMixin:
             )
             result = transaction.commit()
         _raise_failure(result)
-        user = self._get_snapshot().find_user_by_name(name)
-        if user is None:
-            raise UacRequestError(f"Created user '{name}' could not be reloaded.")
-        return user
+        return result
 
     def update_user(
         self: _HasUacWriteState,
@@ -105,7 +132,7 @@ class UacWriteMixin:
         password: str | None = None,
         permissions: UacUserPermissions | None = None,
         check_conflicts: bool = True,
-    ) -> UacUser:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.update_user(
                 user,
@@ -124,34 +151,29 @@ class UacWriteMixin:
                 permissions=permissions,
             )
             result = transaction.commit(check_conflicts=check_conflicts)
-        operation = _raise_failure(result)
-        updated = self._get_snapshot().get_user(operation.entity_id)
-        if updated is None:
-            raise UacRequestError(f"Updated user '{operation.entity_id}' could not be reloaded.")
-        return updated
+        _raise_failure(result)
+        return result
 
     def delete_user(
         self: _HasUacWriteState,
         user: UacUser | str,
         *,
         check_conflicts: bool = True,
-    ) -> None:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.delete_user(user)
             result = transaction.commit(check_conflicts=check_conflicts)
         _raise_failure(result)
+        return result
 
     # --- Domains ---
 
-    def create_domain(self: _HasUacWriteState, name: str, description: str = "") -> UacDomain:
+    def create_domain(self: _HasUacWriteState, name: str, description: str = "") -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.create_domain(name, description)
             result = transaction.commit()
-        operation = _raise_failure(result)
-        domain = self._get_snapshot().get_domain(operation.entity_id)
-        if domain is None:
-            raise UacRequestError(f"Created domain '{name}' could not be reloaded.")
-        return domain
+        _raise_failure(result)
+        return result
 
     def update_domain(
         self: _HasUacWriteState,
@@ -160,26 +182,24 @@ class UacWriteMixin:
         name: str | None = None,
         description: str | None = None,
         check_conflicts: bool = True,
-    ) -> UacDomain:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.update_domain(domain, name=name, description=description)
             result = transaction.commit(check_conflicts=check_conflicts)
-        operation = _raise_failure(result)
-        updated = self._get_snapshot().get_domain(operation.entity_id)
-        if updated is None:
-            raise UacRequestError(f"Updated domain '{operation.entity_id}' could not be reloaded.")
-        return updated
+        _raise_failure(result)
+        return result
 
     def delete_domain(
         self: _HasUacWriteState,
         domain: UacDomain | str,
         *,
         check_conflicts: bool = True,
-    ) -> None:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.delete_domain(domain)
             result = transaction.commit(check_conflicts=check_conflicts)
         _raise_failure(result)
+        return result
 
     # --- Roles ---
 
@@ -190,7 +210,7 @@ class UacWriteMixin:
         description: str = "",
         permissions: UacRolePermissions | None = None,
         role_type: str = "domainRole",
-    ) -> UacRole:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.create_role(
                 name,
@@ -199,11 +219,8 @@ class UacWriteMixin:
                 role_type=role_type,
             )
             result = transaction.commit()
-        operation = _raise_failure(result)
-        role = self._get_snapshot().get_role(operation.entity_id)
-        if role is None:
-            raise UacRequestError(f"Created role '{name}' could not be reloaded.")
-        return role
+        _raise_failure(result)
+        return result
 
     def update_role(
         self: _HasUacWriteState,
@@ -214,7 +231,7 @@ class UacWriteMixin:
         permissions: UacRolePermissions | None = None,
         role_type: str | None = None,
         check_conflicts: bool = True,
-    ) -> UacRole:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.update_role(
                 role,
@@ -224,22 +241,20 @@ class UacWriteMixin:
                 role_type=role_type,
             )
             result = transaction.commit(check_conflicts=check_conflicts)
-        operation = _raise_failure(result)
-        updated = self._get_snapshot().get_role(operation.entity_id)
-        if updated is None:
-            raise UacRequestError(f"Updated role '{operation.entity_id}' could not be reloaded.")
-        return updated
+        _raise_failure(result)
+        return result
 
     def delete_role(
         self: _HasUacWriteState,
         role: UacRole | str,
         *,
         check_conflicts: bool = True,
-    ) -> None:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.delete_role(role)
             result = transaction.commit(check_conflicts=check_conflicts)
         _raise_failure(result)
+        return result
 
     # --- Permission templates ---
 
@@ -249,15 +264,12 @@ class UacWriteMixin:
         *,
         description: str = "",
         permissions: UacDomainPermissions | None = None,
-    ) -> UacPermissionTemplate:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.create_permission_template(name, description=description, permissions=permissions)
             result = transaction.commit()
-        operation = _raise_failure(result)
-        template = self._get_snapshot().get_permission_template(operation.entity_id)
-        if template is None:
-            raise UacRequestError(f"Created permission template '{name}' could not be reloaded.")
-        return template
+        _raise_failure(result)
+        return result
 
     def update_permission_template(
         self: _HasUacWriteState,
@@ -267,7 +279,7 @@ class UacWriteMixin:
         description: str | None = None,
         permissions: UacDomainPermissions | None = None,
         check_conflicts: bool = True,
-    ) -> UacPermissionTemplate:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.update_permission_template(
                 template,
@@ -276,22 +288,20 @@ class UacWriteMixin:
                 permissions=permissions,
             )
             result = transaction.commit(check_conflicts=check_conflicts)
-        operation = _raise_failure(result)
-        updated = self._get_snapshot().get_permission_template(operation.entity_id)
-        if updated is None:
-            raise UacRequestError(f"Updated permission template '{operation.entity_id}' could not be reloaded.")
-        return updated
+        _raise_failure(result)
+        return result
 
     def delete_permission_template(
         self: _HasUacWriteState,
         template: UacPermissionTemplate | str,
         *,
         check_conflicts: bool = True,
-    ) -> None:
+    ) -> UacCommitResult:
         with self.transaction() as transaction:
             transaction.delete_permission_template(template)
             result = transaction.commit(check_conflicts=check_conflicts)
         _raise_failure(result)
+        return result
 
 
 def _raise_failure(result: UacCommitResult) -> UacOperationResult:
@@ -302,8 +312,6 @@ def _raise_failure(result: UacCommitResult) -> UacOperationResult:
         raise UacRequestError(failure.message or "UAC operation failed.")
     if not result.applied:
         raise UacRequestError("UAC transaction returned no applied operation.")
-    if result.refresh_errors:
-        raise result.refresh_errors[0]
     return result.applied[0]
 
 
