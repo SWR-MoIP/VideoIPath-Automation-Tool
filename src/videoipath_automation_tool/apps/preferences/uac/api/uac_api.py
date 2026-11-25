@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any
+from urllib.parse import quote
 
 from pydantic import BaseModel
 
@@ -58,24 +59,43 @@ class UacAPI:
 
     # --- Reads ---
 
-    def get_users(self, *, detail: bool = False) -> list[UacApiUser]:
-        path = _USERS_PATH if detail else _USERS_SKELETON_PATH
+    def get_users(self, *, detail: bool = False, user_ids: list[str] | None = None) -> list[UacApiUser]:
+        if user_ids:
+            clauses = " or ".join(f"_id='{quote(user_id, safe='')}'" for user_id in dict.fromkeys(user_ids))
+            path = f"/rest/v2/data/status/userman/users/* where {clauses} /**"
+        else:
+            path = _USERS_PATH if detail else _USERS_SKELETON_PATH
         response = self.vip_connector.rest.get(path, allow_projection=not detail)
         items = extract_required_items_from_rsp(response.data, "status", "userman", "users")
         return [UacApiUser.model_validate(item) for item in items]
 
-    def get_domains(self) -> list[UacApiDomain]:
-        response = self.vip_connector.rest.get(_DOMAINS_PATH)
+    def get_domains(self, *, entity_ids: list[str] | None = None) -> list[UacApiDomain]:
+        path = _scoped_path(
+            "/rest/v2/data/config/domainman/domains",
+            entity_ids,
+            fallback=_DOMAINS_PATH,
+        )
+        response = self.vip_connector.rest.get(path)
         items = extract_required_items_from_rsp(response.data, "config", "domainman", "domains")
         return [UacApiDomain.model_validate(item) for item in items]
 
-    def get_roles(self) -> list[UacApiRole]:
-        response = self.vip_connector.rest.get(_ROLES_PATH)
+    def get_roles(self, *, entity_ids: list[str] | None = None) -> list[UacApiRole]:
+        path = _scoped_path("/rest/v2/data/config/security/users/roles", entity_ids, fallback=_ROLES_PATH)
+        response = self.vip_connector.rest.get(path)
         items = extract_required_items_from_rsp(response.data, "config", "security", "users", "roles")
         return [UacApiRole.model_validate(item) for item in items]
 
-    def get_permission_templates(self) -> list[UacApiPermissionTemplate]:
-        response = self.vip_connector.rest.get(_TEMPLATES_PATH)
+    def get_permission_templates(
+        self,
+        *,
+        entity_ids: list[str] | None = None,
+    ) -> list[UacApiPermissionTemplate]:
+        path = _scoped_path(
+            "/rest/v2/data/config/security/users/permissionTemplates",
+            entity_ids,
+            fallback=_TEMPLATES_PATH,
+        )
+        response = self.vip_connector.rest.get(path)
         items = extract_required_items_from_rsp(
             response.data,
             "config",
@@ -353,6 +373,13 @@ def _remove_request(entity_id: str | None, revision: str | None) -> RequestV2Pat
             )
         ]
     )
+
+
+def _scoped_path(base_path: str, entity_ids: list[str] | None, *, fallback: str) -> str:
+    if not entity_ids:
+        return fallback
+    clauses = " or ".join(f"_id='{quote(entity_id, safe='')}'" for entity_id in dict.fromkeys(entity_ids))
+    return f"{base_path}/* where {clauses} /**"
 
 
 __all__ = ["UacAPI"]

@@ -18,8 +18,10 @@ class StatefulRest:
         self.fail_user_refresh = False
         self.user_write_completed = False
         self.fail_user_write = False
+        self.get_calls: list[str] = []
 
     def get(self, path: str, **_: Any) -> SimpleNamespace:
+        self.get_calls.append(path)
         section = _section_for_path(path)
         if section == "users" and self.fail_user_refresh and self.user_write_completed:
             raise UacRequestError("Synthetic refresh failure")
@@ -117,6 +119,25 @@ def test_user_setters_auto_commit_with_update(
     assert app.get_user("user-a") is user
     assert user.auth_method is UacAuthMethod.LDAP
     assert user.active is False
+
+
+def test_auto_update_performs_one_pre_write_detail_read(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = StatefulRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    user = app.get_user("user-a")
+    assert user is not None
+    initial_gets = len(rest.get_calls)
+
+    user.active = False
+    app.update(user)
+
+    update_gets = rest.get_calls[initial_gets:]
+    assert update_gets == [
+        "/rest/v2/data/status/userman/users/* where _id='user-a' /**",
+        "/rest/v2/data/status/userman/users/* where _id='user-a' /**",
+    ]
 
 
 def test_domain_create_returns_refreshed_domain(

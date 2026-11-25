@@ -265,10 +265,6 @@ class UacTransaction:
         intents: dict[str, Any] | None = None,
     ) -> UacTransaction:
         resolved = self._resolve_user(user)
-        baseline = self._api.get_users(detail=True)
-        baseline_record = next((record for record in baseline if record.id == resolved.id), None)
-        if baseline_record is None:
-            raise UacEntityNotFoundError(resolved.id, "user")
         fields = {
             "active": active,
             "authMethod": auth_method,
@@ -292,18 +288,14 @@ class UacTransaction:
             "user",
             "update",
             resolved.id,
-            baseline=baseline_record,
+            baseline=resolved.record,
             intents=selected,
         )
         return self
 
     def delete_user(self, user: UacUser | str) -> UacTransaction:
         resolved = self._resolve_user(user)
-        baseline = self._api.get_users(detail=True)
-        baseline_record = next((record for record in baseline if record.id == resolved.id), None)
-        if baseline_record is None:
-            raise UacEntityNotFoundError(resolved.id, "user")
-        self._stage("user", "remove", resolved.id, baseline=baseline_record)
+        self._stage("user", "remove", resolved.id, baseline=resolved.record)
         return self
 
     # --- Domain operations ---
@@ -445,8 +437,20 @@ class UacTransaction:
         for kind in ("domain", "role", "permission_template"):
             operation_results.extend(self._commit_patch_group(kind, check_conflicts=check_conflicts))
 
-        affected_sections = {_KIND_SECTIONS[result.kind] for result in operation_results if result.applied}
-        refresh_errors = self._snapshot.apply_post_commit(affected_sections)
+        applied_results = [result for result in operation_results if result.applied]
+        affected_sections = {_KIND_SECTIONS[result.kind] for result in applied_results}
+        affected_entity_ids: dict[UacSection, set[str]] = {}
+        removed_entity_ids: dict[UacSection, set[str]] = {}
+        for result in applied_results:
+            section = _KIND_SECTIONS[result.kind]
+            affected_entity_ids.setdefault(section, set()).add(result.entity_id)
+            if result.action == "remove":
+                removed_entity_ids.setdefault(section, set()).add(result.entity_id)
+        refresh_errors = self._snapshot.apply_post_commit(
+            affected_sections,
+            entity_ids=affected_entity_ids,
+            removed_entity_ids=removed_entity_ids,
+        )
         for error in refresh_errors:
             self._logger.warning("Could not refresh UAC snapshot after commit: %s", error)
         failed_keys = {(result.kind, result.entity_id) for result in operation_results if not result.applied}
@@ -478,9 +482,23 @@ class UacTransaction:
         current_by_kind: dict[UacKind, dict[str, BaseModel]] = {}
         for kind in {operation.kind for operation in self._operations.values()}:
             if kind == "user":
-                current_by_kind[kind] = {record.id: record for record in self._api.get_users(detail=True)}
+                user_ids = [
+                    operation.entity_id
+                    for operation in self._operations.values()
+                    if operation.kind == "user" and operation.action != "add"
+                ]
+                current_by_kind[kind] = {
+                    record.id: record for record in self._api.get_users(detail=True, user_ids=user_ids)
+                }
             else:
-                current_by_kind[kind] = {str(record.id): record for record in self._fetch_patch_records(kind)}
+                entity_ids = [
+                    operation.entity_id
+                    for operation in self._operations.values()
+                    if operation.kind == kind and operation.action != "add"
+                ]
+                current_by_kind[kind] = {
+                    str(record.id): record for record in self._fetch_patch_records(kind, entity_ids)
+                }
 
         for operation in self._operations.values():
             if operation.action == "add":
@@ -534,8 +552,11 @@ class UacTransaction:
         operations = [operation for operation in self._operations.values() if operation.kind == "user"]
         if not operations:
             return []
+        if all(operation.action == "add" for operation in operations):
+            return [self._commit_new_user(operation) for operation in operations]
         try:
-            current = {record.id: record for record in self._api.get_users(detail=True)}
+            user_ids = [operation.entity_id for operation in operations if operation.action != "add"]
+            current = {record.id: record for record in self._api.get_users(detail=True, user_ids=user_ids)}
         except _OPERATION_ERRORS as error:
             return [_failed_operation(operation, error) for operation in operations]
         results: list[UacOperationResult] = []
@@ -545,6 +566,14 @@ class UacTransaction:
             except _OPERATION_ERRORS as error:
                 results.append(_failed_operation(operation, error))
         return results
+
+    def _commit_new_user(self, operation: _StagedOperation) -> UacOperationResult:
+        try:
+            payload = _as_model(operation.payload, UacApiUserWrite)
+            self._api.add_user(operation.entity_id, payload)
+            return _applied_operation(operation)
+        except _OPERATION_ERRORS as error:
+            return _failed_operation(operation, error)
 
     def _commit_user(
         self,
@@ -579,7 +608,8 @@ class UacTransaction:
             return []
 
         try:
-            current_models = self._fetch_patch_records(kind)
+            update_ids = [operation.entity_id for operation in operations if operation.action != "add"]
+            current_models = self._fetch_patch_records(kind, update_ids) if update_ids else []
         except _OPERATION_ERRORS as error:
             return [_failed_operation(operation, error) for operation in operations]
         current = {str(record.id): record for record in current_models}
@@ -612,13 +642,17 @@ class UacTransaction:
             results.extend(_failed_operation(operation, error) for operation, _ in eligible)
         return results
 
-    def _fetch_patch_records(self, kind: UacKind) -> list[BaseModel]:
+    def _fetch_patch_records(
+        self,
+        kind: UacKind,
+        entity_ids: list[str] | None = None,
+    ) -> list[BaseModel]:
         if kind == "domain":
-            return list(self._api.get_domains())
+            return list(self._api.get_domains(entity_ids=entity_ids))
         if kind == "role":
-            return list(self._api.get_roles())
+            return list(self._api.get_roles(entity_ids=entity_ids))
         if kind == "permission_template":
-            return list(self._api.get_permission_templates())
+            return list(self._api.get_permission_templates(entity_ids=entity_ids))
         raise UacRequestError(f"Unknown PATCH collection kind '{kind}'.")
 
     def _apply_patch_group(self, kind: UacKind, request: RequestV2Patch) -> ResponseV2Patch:

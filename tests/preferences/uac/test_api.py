@@ -91,6 +91,50 @@ def test_add_user_includes_empty_default_password(
     }
 
 
+def test_user_detail_can_be_scoped_to_requested_ids(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = FakeRest(uac_payloads)
+    api = UacAPI(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+
+    api.get_users(detail=True, user_ids=["user-a", "user b"])
+
+    path, allow_projection = rest.get_calls[0]
+    assert path == "/rest/v2/data/status/userman/users/* where _id='user-a' or _id='user%20b' /**"
+    assert allow_projection is False
+
+
+@pytest.mark.parametrize(
+    ("reader", "expected_path"),
+    [
+        (
+            lambda api: api.get_domains(entity_ids=["grp:domain-a"]),
+            "/rest/v2/data/config/domainman/domains/* where _id='grp%3Adomain-a' /**",
+        ),
+        (
+            lambda api: api.get_roles(entity_ids=["role-read"]),
+            "/rest/v2/data/config/security/users/roles/* where _id='role-read' /**",
+        ),
+        (
+            lambda api: api.get_permission_templates(entity_ids=["template-read"]),
+            "/rest/v2/data/config/security/users/permissionTemplates/* where _id='template-read' /**",
+        ),
+    ],
+)
+def test_collection_detail_can_be_scoped_to_requested_ids(
+    uac_payloads: dict[str, dict[str, Any]],
+    reader: Any,
+    expected_path: str,
+) -> None:
+    rest = FakeRest(uac_payloads)
+    api = UacAPI(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+
+    reader(api)
+
+    path, _ = rest.get_calls[0]
+    assert path == expected_path
+
+
 def test_reads_other_uac_sections(uac_payloads: dict[str, dict[str, Any]]) -> None:
     rest = FakeRest(uac_payloads)
     api = UacAPI(SimpleNamespace(rest=rest))  # type: ignore[arg-type]

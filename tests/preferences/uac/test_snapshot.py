@@ -21,12 +21,18 @@ class FakeUacAPI:
         self.calls: list[str] = []
         self.fail_users = False
 
-    def get_users(self, *, detail: bool = False) -> list[UacApiUser]:
+    def get_users(
+        self,
+        *,
+        detail: bool = False,
+        user_ids: list[str] | None = None,
+    ) -> list[UacApiUser]:
         if self.fail_users:
             raise UacRequestError("Synthetic users failure")
         self.calls.append("users:detail" if detail else "users")
         items = self.payloads["users"]["status"]["userman"]["users"]["_items"]
-        return [UacApiUser.model_validate(item) for item in items]
+        records = [UacApiUser.model_validate(item) for item in items]
+        return [record for record in records if user_ids is None or record.id in user_ids]
 
     def get_domains(self) -> list[UacApiDomain]:
         self.calls.append("domains")
@@ -87,7 +93,7 @@ def test_stale_section_self_heals_on_lazy_read(uac_payloads: dict[str, dict[str,
     assert user is not None
 
     api.fail_users = True
-    assert len(snapshot.apply_post_commit({"users"})) == 1
+    assert len(snapshot.apply_post_commit({"users"}, entity_ids={"users": {"user-a"}})) == 1
     uac_payloads["users"]["status"]["userman"]["users"]["_items"][0]["fullName"] = "Refreshed User"
 
     api.fail_users = False

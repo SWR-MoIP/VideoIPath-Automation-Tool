@@ -85,12 +85,36 @@ class UacSnapshot:
             self._stale_sections.add(section)
             raise
 
-    def apply_post_commit(self, sections: set[UacSection]) -> list[Exception]:
+    def apply_post_commit(
+        self,
+        sections: set[UacSection],
+        *,
+        entity_ids: dict[UacSection, set[str]] | None = None,
+        removed_entity_ids: dict[UacSection, set[str]] | None = None,
+    ) -> list[Exception]:
         """Best-effort refresh after confirmed writes; failed sections self-heal lazily."""
         errors: list[Exception] = []
-        for section in sections:
+        ordered_sections: tuple[UacSection, ...] = (
+            "users",
+            "domains",
+            "roles",
+            "permission_templates",
+            "ldap_servers",
+            "password_policy",
+        )
+        for section in ordered_sections:
+            if section not in sections:
+                continue
             try:
-                _REFRESHERS[section](self)
+                scoped_ids = (entity_ids or {}).get(section)
+                if scoped_ids:
+                    self._refresh_section_by_id(
+                        section,
+                        scoped_ids,
+                        (removed_entity_ids or {}).get(section, set()),
+                    )
+                else:
+                    _REFRESHERS[section](self)
             except _REFRESH_ERRORS as error:
                 self._stale_sections.add(section)
                 errors.append(error)
@@ -285,6 +309,39 @@ class UacSnapshot:
             records = self._fetcher.get_users(detail=self._user_detail_loaded)
             self._users = {record.id: record for record in records}
             self._mark_loaded("users")
+
+    def _refresh_section_by_id(
+        self,
+        section: UacSection,
+        entity_ids: set[str],
+        removed_entity_ids: set[str],
+    ) -> None:
+        with self._lock:
+            retained_ids = entity_ids - removed_entity_ids
+            if retained_ids:
+                if section == "users":
+                    records = self._fetcher.get_users(detail=True, user_ids=list(retained_ids))
+                    self._users.update({record.id: record for record in records})
+                elif section == "domains":
+                    records = self._fetcher.get_domains(entity_ids=list(retained_ids))
+                    self._domains.update({record.id: record for record in records})
+                elif section == "roles":
+                    records = self._fetcher.get_roles(entity_ids=list(retained_ids))
+                    self._roles.update({record.id: record for record in records})
+                elif section == "permission_templates":
+                    records = self._fetcher.get_permission_templates(entity_ids=list(retained_ids))
+                    self._permission_templates.update({record.id: record for record in records})
+                else:
+                    raise ValueError(f"UAC section '{section}' does not support scoped refresh.")
+            stores = {
+                "users": self._users,
+                "domains": self._domains,
+                "roles": self._roles,
+                "permission_templates": self._permission_templates,
+            }
+            for entity_id in removed_entity_ids:
+                stores[section].pop(entity_id, None)
+            self._mark_loaded(section)
 
     def _ensure_domains(self) -> None:
         if not self._loaded["domains"]:

@@ -17,8 +17,10 @@ class TransactionRest:
         self.fail_user: str | None = None
         self.fail_patch = False
         self.fail_get_section: str | None = None
+        self.get_calls: list[str] = []
 
     def get(self, path: str, **_: Any) -> SimpleNamespace:
+        self.get_calls.append(path)
         section = _section_for_path(path)
         if section == self.fail_get_section:
             raise UacRequestError(f"Synthetic GET failure for '{section}'")
@@ -87,6 +89,20 @@ def test_transaction_stages_without_network_write(uac_payloads: dict[str, dict[s
     transaction.discard()
 
 
+def test_create_only_user_transaction_does_not_fetch_user_baseline(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    rest = TransactionRest(uac_payloads)
+    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+
+    with app.transaction() as transaction:
+        transaction.create_user("user-c")
+        result = transaction.commit()
+
+    assert result.ok is True
+    assert rest.get_calls == ["/rest/v2/data/status/userman/users/* where _id='user-c' /**"]
+
+
 def test_transaction_updates_pending_domain_object_edits(
     uac_payloads: dict[str, dict[str, Any]],
 ) -> None:
@@ -109,6 +125,12 @@ def test_transaction_updates_pending_domain_object_edits(
         "label": "Read Access",
         "desc": "Updated role",
     }
+    assert [path for path in rest.get_calls if " where " in path] == [
+        "/rest/v2/data/status/userman/users/* where _id='user-a' /**",
+        "/rest/v2/data/config/security/users/roles/* where _id='role-read' /**",
+        "/rest/v2/data/status/userman/users/* where _id='user-a' /**",
+        "/rest/v2/data/config/security/users/roles/* where _id='role-read' /**",
+    ]
 
 
 def test_transaction_merges_repeated_updates_for_same_object(
@@ -159,6 +181,12 @@ def test_transaction_updates_pending_domain_and_template_edits(
         "label": template.record.description.label,
         "desc": "Updated template",
     }
+    assert [path for path in rest.get_calls if " where " in path] == [
+        "/rest/v2/data/config/domainman/domains/* where _id='grp%3Adomain-a' /**",
+        "/rest/v2/data/config/security/users/permissionTemplates/* where _id='template-read' /**",
+        "/rest/v2/data/config/domainman/domains/* where _id='grp%3Adomain-a' /**",
+        "/rest/v2/data/config/security/users/permissionTemplates/* where _id='template-read' /**",
+    ]
 
 
 def test_rebase_preserves_pending_user_intents_after_conflict(
