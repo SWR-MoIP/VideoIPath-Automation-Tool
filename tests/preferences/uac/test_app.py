@@ -69,6 +69,18 @@ class StatefulRest:
         return next(item for item in items if item["name"] == name)
 
 
+def test_collection_getters_expose_every_uac_read_section(
+    uac_payloads: dict[str, dict[str, Any]],
+) -> None:
+    app = UacApp(SimpleNamespace(rest=StatefulRest(uac_payloads)))  # type: ignore[arg-type]
+
+    assert [domain.id for domain in app.get_domains()] == ["grp:domain-a"]
+    assert [role.id for role in app.get_roles()] == ["role-read"]
+    assert [template.id for template in app.get_permission_templates()] == ["template-read"]
+    assert [server.id for server in app.get_ldap_servers()] == ["ldap.config"]
+    assert app.get_password_policy().min_length == 12
+
+
 def test_user_update_uses_snapshot_revision_and_refreshes(
     uac_payloads: dict[str, dict[str, Any]],
 ) -> None:
@@ -251,10 +263,18 @@ def test_user_update_can_explicitly_skip_conflict_comparison(
 
 
 def _section_for_path(path: str) -> str:
-    if "/users/" in path:
+    if "/userman/users/" in path:
         return "users"
     if "/domains/" in path:
         return "domains"
+    if "/roles/" in path:
+        return "roles"
+    if "/permissionTemplates/" in path:
+        return "permissionTemplates"
+    if "/ldapservers/" in path:
+        return "ldapServers"
+    if "/passwordPolicy/" in path:
+        return "passwordPolicy"
     raise AssertionError(f"Unexpected GET: {path}")
 
 

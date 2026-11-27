@@ -44,7 +44,10 @@ class UacReadMixin:
 
     @property
     def domains(self: _HasUacReadState) -> list[UacDomain]:
-        return self._get_snapshot().domains
+        return self.get_domains()
+
+    def get_domains(self: _HasUacReadState) -> list[UacDomain]:
+        return self._get_snapshot().get_domains()
 
     def get_domain(self: _HasUacReadState, domain_id: str) -> UacDomain | None:
         return self._get_snapshot().get_domain(domain_id)
@@ -54,7 +57,10 @@ class UacReadMixin:
 
     @property
     def roles(self: _HasUacReadState) -> list[UacRole]:
-        return self._get_snapshot().roles
+        return self.get_roles()
+
+    def get_roles(self: _HasUacReadState) -> list[UacRole]:
+        return self._get_snapshot().get_roles()
 
     def get_role(self: _HasUacReadState, role_id: str) -> UacRole | None:
         return self._get_snapshot().get_role(role_id)
@@ -64,7 +70,10 @@ class UacReadMixin:
 
     @property
     def permission_templates(self: _HasUacReadState) -> list[UacPermissionTemplate]:
-        return self._get_snapshot().permission_templates
+        return self.get_permission_templates()
+
+    def get_permission_templates(self: _HasUacReadState) -> list[UacPermissionTemplate]:
+        return self._get_snapshot().get_permission_templates()
 
     def get_permission_template(self: _HasUacReadState, template_id: str) -> UacPermissionTemplate | None:
         return self._get_snapshot().get_permission_template(template_id)
@@ -74,11 +83,17 @@ class UacReadMixin:
 
     @property
     def ldap_servers(self: _HasUacReadState) -> list[UacLdapServer]:
-        return self._get_snapshot().ldap_servers
+        return self.get_ldap_servers()
+
+    def get_ldap_servers(self: _HasUacReadState) -> list[UacLdapServer]:
+        return self._get_snapshot().get_ldap_servers()
 
     @property
     def password_policy(self: _HasUacReadState) -> UacPasswordPolicy:
-        return self._get_snapshot().password_policy
+        return self.get_password_policy()
+
+    def get_password_policy(self: _HasUacReadState) -> UacPasswordPolicy:
+        return self._get_snapshot().get_password_policy()
 
     def _get_snapshot(self: _HasUacReadState) -> UacSnapshot:
         if self._snapshot is None:

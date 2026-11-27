@@ -153,6 +153,9 @@ class UacSnapshot:
 
     @property
     def domains(self) -> list[UacDomain]:
+        return self.get_domains()
+
+    def get_domains(self) -> list[UacDomain]:
         self._ensure_domains()
         return [self._wrap_domain(domain_id) for domain_id in self._domains]
 
@@ -179,6 +182,9 @@ class UacSnapshot:
 
     @property
     def roles(self) -> list[UacRole]:
+        return self.get_roles()
+
+    def get_roles(self) -> list[UacRole]:
         self._ensure_roles()
         return [self._wrap_role(role_id) for role_id in self._roles]
 
@@ -202,6 +208,9 @@ class UacSnapshot:
 
     @property
     def permission_templates(self) -> list[UacPermissionTemplate]:
+        return self.get_permission_templates()
+
+    def get_permission_templates(self) -> list[UacPermissionTemplate]:
         self._ensure_permission_templates()
         return [self._wrap_template(template_id) for template_id in self._permission_templates]
 
@@ -228,6 +237,9 @@ class UacSnapshot:
 
     @property
     def ldap_servers(self) -> list[UacLdapServer]:
+        return self.get_ldap_servers()
+
+    def get_ldap_servers(self) -> list[UacLdapServer]:
         from videoipath_automation_tool.apps.preferences.uac.domain import UacLdapServer
 
         self._ensure_ldap_servers()
@@ -235,6 +247,9 @@ class UacSnapshot:
 
     @property
     def password_policy(self) -> UacPasswordPolicy:
+        return self.get_password_policy()
+
+    def get_password_policy(self) -> UacPasswordPolicy:
         self._ensure_password_policy()
         if self._password_policy is None:
             raise UacEntityNotFoundError("passwordPolicy", "configuration")
