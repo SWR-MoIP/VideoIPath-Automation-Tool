@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
 from videoipath_automation_tool.apps.preferences.uac.errors import UacRequestError, UacRevisionConflictError
 from videoipath_automation_tool.apps.preferences.uac.model import (
+    UacAdhocPermissions,
     UacApiDomainWrite,
     UacApiUserWrite,
     UacAuthMethod,
@@ -177,6 +178,44 @@ def test_update_user_omits_default_password(
 
     _, request = rest.post_calls[0]
     assert request.data["value"] == {"fullName": "Updated User"}
+
+
+@pytest.mark.parametrize(
+    ("permissions", "expected"),
+    [
+        (
+            UacTemplatePermissions(template_id="template-read"),
+            {"type": "template", "templateId": "template-read"},
+        ),
+        (
+            UacAdhocPermissions(),
+            {
+                "type": "adhoc",
+                "permissions": {
+                    "global": {"roleIds": [], "direct": None},
+                    "home": {"roleIds": [], "direct": None},
+                    "specific": {},
+                },
+            },
+        ),
+    ],
+)
+def test_update_user_includes_permission_type_without_default_password(
+    uac_payloads: dict[str, dict[str, Any]],
+    permissions: UacAdhocPermissions | UacTemplatePermissions,
+    expected: dict[str, Any],
+) -> None:
+    rest = FakeRest(uac_payloads)
+    api = UacAPI(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+
+    api.update_user(
+        "user-a",
+        "1-rev-a",
+        UacApiUserWrite(permissions=permissions),
+    )
+
+    _, request = rest.post_calls[0]
+    assert request.data["value"] == {"permissions": expected}
 
 
 def test_revision_error_is_translated(

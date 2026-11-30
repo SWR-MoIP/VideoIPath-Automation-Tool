@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from pydantic import Field
+from pydantic import Field, model_serializer
 
 from videoipath_automation_tool.utils.cross_app_models import ApiBaseModel, InternalModel
 
@@ -77,10 +77,21 @@ class UacAdhocPermissions(UacApiBaseModel):
     type: Literal["adhoc"] = "adhoc"
     permissions: UacDomainPermissions = Field(default_factory=UacDomainPermissions)
 
+    @model_serializer
+    def _serialize_complete(self) -> dict[str, Any]:
+        return {
+            "type": self.type,
+            "permissions": self.permissions.model_dump(mode="json", by_alias=True),
+        }
+
 
 class UacTemplatePermissions(UacApiBaseModel):
     type: Literal["template"] = "template"
     template_id: str = Field(alias="templateId")
+
+    @model_serializer
+    def _serialize_complete(self) -> dict[str, Any]:
+        return {"type": self.type, "templateId": self.template_id}
 
 
 UacUserPermissions = UacAdhocPermissions | UacTemplatePermissions
