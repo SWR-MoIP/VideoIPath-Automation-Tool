@@ -25,20 +25,27 @@ from __future__ import annotations
 
 import copy
 import logging
-from typing import TYPE_CHECKING, Any, Optional, Sequence
+from collections.abc import Sequence
+from types import TracebackType
+from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import Field
 
-from videoipath_automation_tool.apps.inspect.errors import InspectError, InspectCommitError
-from videoipath_automation_tool.utils.cross_app_errors import (
-    ApiCommitConflictError,
-    ApiCommitConflict,
-    ApiEntityNotFoundError,
+from videoipath_automation_tool.apps.inspect.control import (
+    control_wire_intents,
+    merge_vertex_intents,
+    require_supported_type_field,
+    validate_vertex_intents,
+)
+from videoipath_automation_tool.apps.inspect.errors import (
+    InspectCommitError,
+    InspectError,
+    InspectSnapshotReplacedError,
+    InspectUnsupportedFieldError,
 )
 from videoipath_automation_tool.apps.inspect.model.actions import (
     InspectApiEdgeForm,
     InspectApiLookupInspectDeviceFields,
-    InspectApiVertexControlProps,
     InspectApiVertexEditForm,
 )
 from videoipath_automation_tool.apps.inspect.model.common import (
@@ -61,6 +68,11 @@ from videoipath_automation_tool.apps.inspect.model.update_topology import (
     InspectApiUpdateTopologyData,
     InspectApiUpdateTopologyResponse,
 )
+from videoipath_automation_tool.utils.cross_app_errors import (
+    ApiCommitConflict,
+    ApiCommitConflictError,
+    ApiEntityNotFoundError,
+)
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.api import InspectAPI
@@ -77,6 +89,11 @@ else:
 
 class CommitResult(InspectFrozenModel):
     """Outcome of a successful commit; a failed commit raises ``InspectCommitError``.
+
+    ``applied_ids`` are the entity ids submitted in the committed change set. A successful
+    commit means the server accepted that change set, not that every submitted field was
+    persisted. Unsupported ``typeFields`` keys are rejected before staging
+    (``InspectUnsupportedFieldError``).
 
     ``response`` is ``None`` when the commit only applied module tag assign/unassign ops (no
     ``updateTopology`` call).
@@ -115,9 +132,9 @@ class InspectTransaction:
 
     def __init__(
         self,
-        api: "InspectAPI",
-        snapshot: Optional["InspectSnapshot"] = None,
-        logger: Optional[logging.Logger] = None,
+        api: InspectAPI,
+        snapshot: InspectSnapshot | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self._api = api
         self._snapshot = snapshot
@@ -128,10 +145,12 @@ class InspectTransaction:
 
     # --- Context manager ---
 
-    def __enter__(self) -> "InspectTransaction":
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
         if exc_type is not None:
             self.discard()
             return
@@ -164,7 +183,7 @@ class InspectTransaction:
 
     # --- Staging: domain objects ---
 
-    def update(self, obj: Editable | Sequence[Editable]) -> "InspectTransaction":
+    def update(self, obj: Editable | Sequence[Editable]) -> InspectTransaction:
         """Flush pending domain-object setter edits into this transaction.
 
         Accepts an :class:`InspectDevice`, :class:`InspectVertex`, :class:`InspectEdge`,
@@ -183,6 +202,8 @@ class InspectTransaction:
         objects = list(obj) if isinstance(obj, Sequence) and not _is_single_editable(obj) else [obj]  # type: ignore[list-item]
         if not objects:
             raise ValueError("Nothing to update.")
+        for item in objects:
+            _require_live_object(self._snapshot, item)
 
         flushed_keys: list[tuple[str, str]] = []
         for item in objects:
@@ -194,7 +215,7 @@ class InspectTransaction:
 
     # --- Staging: devices ---
 
-    def place_device(self, device_id: str, x: float, y: float) -> "InspectTransaction":
+    def place_device(self, device_id: str, x: float, y: float) -> InspectTransaction:
         """Move a device to grid coordinates (``replaceDevices``)."""
         entry = self._stage_device(device_id)
         entry.intents["coordinates"] = {"x": x, "y": y}
@@ -204,17 +225,17 @@ class InspectTransaction:
         self,
         device_id: str,
         *,
-        label: Optional[str] = None,
-        description: Optional[str] = None,
-        icon_type: Optional[InspectIconType | str] = None,
-        icon_size: Optional[InspectIconSize | str] = None,
-        sdp_strategy: Optional[InspectSdpStrategy | str] = None,
-        site_id: Optional[str] = None,
-        tags: Optional[list[str]] = None,
-        local_assigned_tags: Optional[list[str]] = None,
-        coordinates: Optional[dict[str, float]] = None,
-        intents: Optional[dict[str, Any]] = None,
-    ) -> "InspectTransaction":
+        label: str | None = None,
+        description: str | None = None,
+        icon_type: InspectIconType | str | None = None,
+        icon_size: InspectIconSize | str | None = None,
+        sdp_strategy: InspectSdpStrategy | str | None = None,
+        site_id: str | None = None,
+        tags: list[str] | None = None,
+        local_assigned_tags: list[str] | None = None,
+        coordinates: dict[str, float] | None = None,
+        intents: dict[str, Any] | None = None,
+    ) -> InspectTransaction:
         """Edit a device's edit-dialog fields (``replaceDevices``).
 
         Covers the Inspect UI "Edit Device" dialog: ``label`` / ``description`` (the persisted
@@ -251,63 +272,111 @@ class InspectTransaction:
         self,
         vertex_id: str,
         *,
-        use_as_endpoint: Optional[bool] = None,
-        label: Optional[str] = None,
-        tags: Optional[list[str]] = None,
-        form_tags: Optional[list[str]] = None,
-        description: Optional[str] = None,
-        active: Optional[bool] = None,
-        sips_mode: Optional[InspectSipsMode | str] = None,
-        control: Optional[InspectControl | str] = None,
-        control_props: Optional[Any] = None,
-        extra_alert_filters: Optional[list[Any]] = None,
-        custom: Optional[dict[str, Any]] = None,
-        queueable: Optional[bool] = None,
-        destination_monitor_leader: Optional[bool] = None,
-        park_port: Optional[int] = None,
+        use_as_endpoint: bool | None = None,
+        label: str | None = None,
+        tags: list[str] | None = None,
+        form_tags: list[str] | None = None,
+        description: str | None = None,
+        active: bool | None = None,
+        sips_mode: InspectSipsMode | str | None = None,
+        control: InspectControl | str | None = None,
+        control_props: Any | None = None,
+        extra_alert_filters: list[Any] | None = None,
+        custom: dict[str, Any] | None = None,
+        queueable: bool | None = None,
+        destination_monitor_leader: bool | None = None,
+        park_port: int | None = None,
         # IP-vertex ``typeFields`` (only meaningful on IP vertices):
-        ip_address: Optional[str] = None,
-        ip_netmask: Optional[str] = None,
-        public: Optional[bool] = None,
-        vlan_id: Optional[str] = None,
-        vrf_id: Optional[str] = None,
-        supports_cpipe: Optional[bool] = None,
-        supports_igmp: Optional[bool] = None,
-        supports_mac_forwarding: Optional[bool] = None,
-        supports_nso: Optional[bool] = None,
-        supports_openflow: Optional[bool] = None,
-        supports_static_igmp: Optional[bool] = None,
-        supports_vlan: Optional[bool] = None,
-        supports_vpls: Optional[bool] = None,
+        ip_address: str | None = None,
+        ip_netmask: str | None = None,
+        public: bool | None = None,
+        vlan_id: str | None = None,
+        vrf_id: str | None = None,
+        supports_cpipe: bool | None = None,
+        supports_igmp: bool | None = None,
+        supports_mac_forwarding: bool | None = None,
+        supports_nso: bool | None = None,
+        supports_openflow: bool | None = None,
+        supports_pseudo_wires: bool | None = None,
+        supports_static_igmp: bool | None = None,
+        supports_vlan: bool | None = None,
+        supports_vpls: bool | None = None,
+        supports_vxlan: bool | None = None,
         # Codec-vertex ``typeFields.specific`` / ``typeFields.generic``:
-        sdp_support: Optional[bool] = None,
-        is_igmp_source: Optional[bool] = None,
-        specific_type: Optional[str] = None,
-        codec_format: Optional[InspectCodecFormat | str] = None,
-        multiplicity: Optional[int] = None,
-        codec_public: Optional[bool] = None,
-        extra_formats: Optional[list[Any]] = None,
-        bidir_partner_id: Optional[str] = None,
-        partner_config: Optional[Any] = None,
-        service_id: Optional[Any] = None,
-        main_src_info: Optional[dict[str, Any]] = None,
-        main_dst_info: Optional[dict[str, Any]] = None,
-        spare_src_info: Optional[dict[str, Any]] = None,
-        spare_dst_info: Optional[dict[str, Any]] = None,
-        main_destination_port: Optional[int] = None,
-        spare_destination_port: Optional[int] = None,
-        # Raw wire-field intents (used by domain-object flush / update()):
-        intents: Optional[dict[str, Any]] = None,
-    ) -> "InspectTransaction":
+        sdp_support: bool | None = None,
+        is_igmp_source: bool | None = None,
+        specific_type: str | None = None,
+        codec_format: InspectCodecFormat | str | None = None,
+        multiplicity: int | None = None,
+        codec_public: bool | None = None,
+        extra_formats: list[Any] | None = None,
+        bidir_partner_id: str | None = None,
+        partner_config: Any | None = None,
+        service_id: Any | None = None,
+        main_src_info: dict[str, Any] | None = None,
+        main_dst_info: dict[str, Any] | None = None,
+        spare_src_info: dict[str, Any] | None = None,
+        spare_dst_info: dict[str, Any] | None = None,
+        main_destination_port: int | None = None,
+        spare_destination_port: int | None = None,
+        # Wire-field intents plus semantic control (used by domain-object flush / update()):
+        intents: dict[str, Any] | None = None,
+    ) -> InspectTransaction:
         """Edit a vertex/port (``replaceVertices``; update-only — vertices cannot be created here).
 
         Covers the "Edit vertex" / bulk-edit dialogs: base fields, IP-vertex ``typeFields``, and
         codec ``typeFields.generic`` / ``typeFields.specific``. ``tags`` assigns catalog tags
         (``localAssignedTags``); ``form_tags`` sets the form's distinct ``tags`` list.
+        ``control`` maps to ``controlProps`` at commit, preserving priority; ``control="off"``
+        disables control. ``control_props`` replaces the properties. Pass at most one of them per
+        call; subsequent calls follow assignment order.
         """
+        if control is not None and control_props is not None:
+            raise ValueError("Pass either 'control' or 'control_props' for a vertex update, not both.")
+        updates = list((intents or {}).items())
+        if control is not None:
+            updates.append(("control", control))
+        if control_props is not None:
+            updates.append(("controlProps", control_props))
+        # Validate control before staging so a rejected value neither fetches a baseline nor stages an entry.
+        validated = validate_vertex_intents(updates)
+        type_field_intents = _type_field_intents(
+            park_port=park_port,
+            ip_address=ip_address,
+            ip_netmask=ip_netmask,
+            public=public,
+            vlan_id=vlan_id,
+            vrf_id=vrf_id,
+            supports_cpipe=supports_cpipe,
+            supports_igmp=supports_igmp,
+            supports_mac_forwarding=supports_mac_forwarding,
+            supports_nso=supports_nso,
+            supports_openflow=supports_openflow,
+            supports_pseudo_wires=supports_pseudo_wires,
+            supports_static_igmp=supports_static_igmp,
+            supports_vlan=supports_vlan,
+            supports_vpls=supports_vpls,
+            supports_vxlan=supports_vxlan,
+            sdp_support=sdp_support,
+            is_igmp_source=is_igmp_source,
+            specific_type=specific_type,
+            codec_format=codec_format,
+            multiplicity=multiplicity,
+            codec_public=codec_public,
+            extra_formats=extra_formats,
+            bidir_partner_id=bidir_partner_id,
+            partner_config=partner_config,
+            service_id=service_id,
+            main_src_info=main_src_info,
+            main_dst_info=main_dst_info,
+            spare_src_info=spare_src_info,
+            spare_dst_info=spare_dst_info,
+            main_destination_port=main_destination_port,
+            spare_destination_port=spare_destination_port,
+        )
+        self._require_vertex_type_fields(vertex_id, {**dict(validated), **type_field_intents})
         entry = self._stage_vertex(vertex_id)
-        if intents:
-            entry.intents.update(intents)
+        merge_vertex_intents(entry.intents, validated)
         if use_as_endpoint is not None:
             entry.intents["useAsEndpoint"] = use_as_endpoint
         if label is not None:
@@ -324,15 +393,6 @@ class InspectTransaction:
             entry.intents["active"] = active
         if sips_mode is not None:
             entry.intents["sipsMode"] = sips_mode
-        if control is not None:
-            # Best-effort: verified 2025.4.9 form has controlProps, not control; extra="allow"
-            # preserves a top-level control field if the server accepts it.
-            entry.intents["control"] = control
-        if control_props is not None:
-            if isinstance(control_props, dict):
-                entry.intents["controlProps"] = InspectApiVertexControlProps.model_validate(control_props)
-            else:
-                entry.intents["controlProps"] = control_props
         if extra_alert_filters is not None:
             entry.intents["extraAlertFilters"] = list(extra_alert_filters)
         if custom is not None:
@@ -341,46 +401,7 @@ class InspectTransaction:
             entry.intents["queueable"] = queueable
         if destination_monitor_leader is not None:
             entry.intents["destinationMonitorLeader"] = destination_monitor_leader
-
-        for value, wire_field in (
-            (park_port, "parkPort"),
-            (ip_address, "ipAddress"),
-            (ip_netmask, "ipNetmask"),
-            (public, "public"),
-            (vlan_id, "vlanId"),
-            (vrf_id, "vrfId"),
-            (supports_cpipe, "supportsCpipeCfg"),
-            (supports_igmp, "supportsIgmpCfg"),
-            (supports_mac_forwarding, "supportsMacForwardingCfg"),
-            (supports_nso, "supportsNsoCfg"),
-            (supports_openflow, "supportsOpenflowCfg"),
-            (supports_static_igmp, "supportsStaticIgmpCfg"),
-            (supports_vlan, "supportsVlanCfg"),
-            (supports_vpls, "supportsVplsCfg"),
-        ):
-            if value is not None:
-                entry.intents[f"typeFields.{wire_field}"] = value
-
-        for value, wire_path in (
-            (sdp_support, "typeFields.specific.sdpSupport"),
-            (is_igmp_source, "typeFields.specific.isIgmpSource"),
-            (specific_type, "typeFields.specific.type"),
-            (codec_format, "typeFields.generic.codecFormat"),
-            (multiplicity, "typeFields.generic.multiplicity"),
-            (codec_public, "typeFields.generic.public"),
-            (extra_formats, "typeFields.generic.extraFormats"),
-            (bidir_partner_id, "typeFields.generic.bidirPartnerId"),
-            (partner_config, "typeFields.generic.partnerConfig"),
-            (service_id, "typeFields.generic.serviceId"),
-            (main_src_info, "typeFields.generic.mainSrcInfo"),
-            (main_dst_info, "typeFields.generic.mainDstInfo"),
-            (spare_src_info, "typeFields.generic.spareSrcInfo"),
-            (spare_dst_info, "typeFields.generic.spareDstInfo"),
-            (main_destination_port, "typeFields.generic.mainDstInfo.port"),
-            (spare_destination_port, "typeFields.generic.spareDstInfo.port"),
-        ):
-            if value is not None:
-                entry.intents[wire_path] = list(value) if wire_path.endswith("extraFormats") else value
+        entry.intents.update(type_field_intents)
         return self
 
     # --- Staging: edges ---
@@ -389,44 +410,44 @@ class InspectTransaction:
         self,
         edge_id: str,
         *,
-        label: Optional[str] = None,
-        description: Optional[str] = None,
-        weight: Optional[int] = None,
-        capacity: Optional[int] = None,
-        bandwidth: Optional[float] = None,
-        redundancy_mode: Optional[InspectRedundancyMode | str] = None,
-        conflict_priority: Optional[InspectConfigPriority | int | str] = None,
-        include_formats: Optional[list[str]] = None,
-        exclude_formats: Optional[list[str]] = None,
-        bandwidth_weight_factor: Optional[int] = None,
-        weight_per_service: Optional[int] = None,
-        active: Optional[bool] = None,
-        tags: Optional[list[str]] = None,
+        label: str | None = None,
+        description: str | None = None,
+        weight: int | None = None,
+        capacity: int | None = None,
+        bandwidth: float | None = None,
+        redundancy_mode: InspectRedundancyMode | str | None = None,
+        conflict_priority: InspectConfigPriority | int | str | None = None,
+        include_formats: list[str] | None = None,
+        exclude_formats: list[str] | None = None,
+        bandwidth_weight_factor: int | None = None,
+        weight_per_service: int | None = None,
+        active: bool | None = None,
+        tags: list[str] | None = None,
         also_opposite: bool = False,
-        intents: Optional[dict[str, Any]] = None,
-    ) -> "InspectTransaction":
+        intents: dict[str, Any] | None = None,
+    ) -> InspectTransaction:
         """Edit an existing edge's "Edit Edge" dialog fields (``replaceEdges``).
 
         With ``also_opposite`` the same changes are staged on the opposite directed edge (the reverse
         ``.out`` <-> ``.in`` edge, as the Inspect UI's "apply changes to opposite directed edge"
-        option does); raises ``InspectEntityNotFoundError`` if that opposite edge does not exist.
+        option does); raises ``ApiEntityNotFoundError`` if that opposite edge does not exist.
         """
-        fields = dict(
-            label=label,
-            description=description,
-            weight=weight,
-            capacity=capacity,
-            bandwidth=bandwidth,
-            redundancy_mode=redundancy_mode,
-            conflict_priority=conflict_priority,
-            include_formats=include_formats,
-            exclude_formats=exclude_formats,
-            bandwidth_weight_factor=bandwidth_weight_factor,
-            weight_per_service=weight_per_service,
-            active=active,
-            tags=tags,
-            intents=intents,
-        )
+        fields = {
+            "label": label,
+            "description": description,
+            "weight": weight,
+            "capacity": capacity,
+            "bandwidth": bandwidth,
+            "redundancy_mode": redundancy_mode,
+            "conflict_priority": conflict_priority,
+            "include_formats": include_formats,
+            "exclude_formats": exclude_formats,
+            "bandwidth_weight_factor": bandwidth_weight_factor,
+            "weight_per_service": weight_per_service,
+            "active": active,
+            "tags": tags,
+            "intents": intents,
+        }
         self._apply_edge_update(edge_id, fields)
         if also_opposite:
             opposite_id = _opposite_edge_id(edge_id)
@@ -476,7 +497,7 @@ class InspectTransaction:
         bidirectional: bool = True,
         overwrite: bool = False,
         **edge_fields: Any,
-    ) -> "InspectTransaction":
+    ) -> InspectTransaction:
         """Create an edge from an out-vertex to an in-vertex (``replaceEdges``).
 
         With ``bidirectional`` (default) the reverse edge (``to``'s out -> ``from``'s in) is staged
@@ -490,7 +511,7 @@ class InspectTransaction:
             )
         return self
 
-    def disconnect(self, from_vertex: str, to_vertex: str, *, bidirectional: bool = True) -> "InspectTransaction":
+    def disconnect(self, from_vertex: str, to_vertex: str, *, bidirectional: bool = True) -> InspectTransaction:
         """Remove the edge from ``from_vertex`` to ``to_vertex`` (and its reverse if bidirectional)."""
         self.remove(_edge_key(from_vertex, to_vertex))
         if bidirectional:
@@ -499,14 +520,14 @@ class InspectTransaction:
 
     # --- Staging: removals ---
 
-    def remove(self, entity_id: str) -> "InspectTransaction":
+    def remove(self, entity_id: str) -> InspectTransaction:
         """Remove any entity by id (device / vertex / edge key). Last-writer-wins (no conflict check)."""
         self._ensure_open()
         kind = _entity_kind(entity_id)
         self._entries[(kind, entity_id)] = _Staged(kind=kind, entity_id=entity_id, remove=True)
         return self
 
-    def remove_device(self, device_id: str) -> "InspectTransaction":
+    def remove_device(self, device_id: str) -> InspectTransaction:
         """Remove a device (its baseDevice element) from the topology graph."""
         return self.remove(device_id)
 
@@ -516,9 +537,9 @@ class InspectTransaction:
         self,
         module_id: str,
         *,
-        tags: Optional[list[str]] = None,
-        intents: Optional[dict[str, Any]] = None,
-    ) -> "InspectTransaction":
+        tags: list[str] | None = None,
+        intents: dict[str, Any] | None = None,
+    ) -> InspectTransaction:
         """Edit a module's locally assigned tags (``assignTag`` / ``unassignTag`` on commit).
 
         Requires a bound snapshot so the current local tag set can be read for the diff. Tag ops
@@ -540,7 +561,7 @@ class InspectTransaction:
         afterward via ``assignTag`` / ``unassignTag`` (not one atomic server transaction).
 
         Raises:
-            InspectCommitConflictError: a staged entity changed on the server since staging.
+            ApiCommitConflictError: a staged entity changed on the server since staging.
             InspectCommitError: the server rejected the topology commit (validation or apply gate).
             InspectError: a module tag assign/unassign action failed.
         """
@@ -577,10 +598,10 @@ class InspectTransaction:
         self._logger.debug("Inspect commit applied %d change(s): %s", len(applied_ids), applied_ids)
         return result
 
-    def rebase(self) -> "InspectTransaction":
+    def rebase(self) -> InspectTransaction:
         """Re-fetch baselines for all staged entities, keeping the recorded intents.
 
-        Use after ``InspectCommitConflictError`` to move the staged changes onto current server
+        Use after ``ApiCommitConflictError`` to move the staged changes onto current server
         state; then ``commit()`` again. Intents that themselves target a concurrently-changed field
         will overwrite that change (last-writer-wins for the intent). Module tag baselines are
         refreshed from the bound snapshot when present.
@@ -596,6 +617,9 @@ class InspectTransaction:
                     entry.baseline_dump = {"tags": list(tags)}
                 continue
             fresh = self._fetch_baseline(entry.kind, entry.entity_id)
+            if entry.kind == _VERTEX:
+                for path, value in entry.intents.items():
+                    require_supported_type_field(fresh, path, value, entity_id=entry.entity_id)
             entry.baseline_form = fresh
             entry.baseline_dump = fresh.model_dump(mode="json")
         return self
@@ -612,12 +636,34 @@ class InspectTransaction:
             raise RuntimeError("This transaction was already committed; open a new one.")
         if self._discarded:
             raise RuntimeError("This transaction was discarded; open a new one.")
+        if self._snapshot is not None and getattr(self._snapshot, "replaced", False):
+            raise InspectSnapshotReplacedError()
 
     def _stage_device(self, device_id: str) -> _Staged:
         return self._stage(_DEVICE, device_id)
 
     def _stage_vertex(self, vertex_id: str) -> _Staged:
         return self._stage(_VERTEX, vertex_id)
+
+    def _require_vertex_type_fields(self, vertex_id: str, intents: dict[str, Any]) -> None:
+        """Reject ``typeFields`` paths the baseline form does not contain, without keeping a new entry."""
+        type_fields = {
+            path: value for path, value in intents.items() if path == "typeFields" or path.startswith("typeFields.")
+        }
+        if not type_fields:
+            return
+        key = (_VERTEX, vertex_id)
+        previous = self._entries.get(key)
+        entry = self._stage_vertex(vertex_id)
+        try:
+            for wire_path, value in type_fields.items():
+                require_supported_type_field(entry.baseline_form, wire_path, value, entity_id=vertex_id)
+        except InspectUnsupportedFieldError:
+            if previous is None:
+                self._entries.pop(key, None)
+            elif previous is not entry:
+                self._entries[key] = previous
+            raise
 
     def _stage_edge(self, edge_id: str) -> _Staged:
         return self._stage(_EDGE, edge_id)
@@ -699,7 +745,7 @@ class InspectTransaction:
             raise ApiEntityNotFoundError(entity_id, kind="edge")
         return form
 
-    def _lookup_device_form(self, device_id: str, required: bool) -> Optional[InspectApiLookupInspectDeviceFields]:
+    def _lookup_device_form(self, device_id: str, required: bool) -> InspectApiLookupInspectDeviceFields | None:
         try:
             response = self._api.lookup_inspect_device(device_id)
         except Exception as exc:  # connector-level miss
@@ -708,7 +754,7 @@ class InspectTransaction:
             return None
         return response.data.fields
 
-    def _lookup_vertex_form(self, vertex_id: str, required: bool) -> Optional[InspectApiVertexEditForm]:
+    def _lookup_vertex_form(self, vertex_id: str, required: bool) -> InspectApiVertexEditForm | None:
         response = self._api.lookup_vertices([vertex_id])
         item = response.data.get(vertex_id)
         if item is None:
@@ -717,7 +763,7 @@ class InspectTransaction:
             return None
         return item.fields
 
-    def _lookup_edge_form(self, edge_id: str) -> Optional[InspectApiEdgeForm]:
+    def _lookup_edge_form(self, edge_id: str) -> InspectApiEdgeForm | None:
         response = self._api.lookup_edges([edge_id])
         item = response.data.get(edge_id)
         return item.edge if item is not None else None
@@ -778,7 +824,11 @@ class InspectTransaction:
                 delta.remove.append(entry.entity_id)
                 continue
             form = entry.baseline_form.model_copy(deep=True)
-            _apply_intents(form, entry.intents)
+            if entry.kind == _VERTEX:
+                for path, value in entry.intents.items():
+                    require_supported_type_field(form, path, value, entity_id=entry.entity_id)
+            intents = control_wire_intents(entry.intents, form.controlProps) if entry.kind == _VERTEX else entry.intents
+            _apply_intents(form, intents)
             if entry.kind == _DEVICE:
                 delta.replaceDevices[entry.entity_id] = form
             elif entry.kind == _VERTEX:
@@ -855,6 +905,86 @@ _EDGE = "edge"
 _MODULE = "module"
 
 
+def _type_field_intents(
+    *,
+    park_port: Any = None,
+    ip_address: Any = None,
+    ip_netmask: Any = None,
+    public: Any = None,
+    vlan_id: Any = None,
+    vrf_id: Any = None,
+    supports_cpipe: Any = None,
+    supports_igmp: Any = None,
+    supports_mac_forwarding: Any = None,
+    supports_nso: Any = None,
+    supports_openflow: Any = None,
+    supports_pseudo_wires: Any = None,
+    supports_static_igmp: Any = None,
+    supports_vlan: Any = None,
+    supports_vpls: Any = None,
+    supports_vxlan: Any = None,
+    sdp_support: Any = None,
+    is_igmp_source: Any = None,
+    specific_type: Any = None,
+    codec_format: Any = None,
+    multiplicity: Any = None,
+    codec_public: Any = None,
+    extra_formats: Any = None,
+    bidir_partner_id: Any = None,
+    partner_config: Any = None,
+    service_id: Any = None,
+    main_src_info: Any = None,
+    main_dst_info: Any = None,
+    spare_src_info: Any = None,
+    spare_dst_info: Any = None,
+    main_destination_port: Any = None,
+    spare_destination_port: Any = None,
+) -> dict[str, Any]:
+    """Wire paths for the ``typeFields`` keyword arguments of ``update_vertex``."""
+    intents: dict[str, Any] = {}
+    for value, wire_field in (
+        (park_port, "parkPort"),
+        (ip_address, "ipAddress"),
+        (ip_netmask, "ipNetmask"),
+        (public, "public"),
+        (vlan_id, "vlanId"),
+        (vrf_id, "vrfId"),
+        (supports_cpipe, "supportsCpipeCfg"),
+        (supports_igmp, "supportsIgmpCfg"),
+        (supports_mac_forwarding, "supportsMacForwardingCfg"),
+        (supports_nso, "supportsNsoCfg"),
+        (supports_openflow, "supportsOpenflowCfg"),
+        (supports_pseudo_wires, "supportsPseudoWiresCfg"),
+        (supports_static_igmp, "supportsStaticIgmpCfg"),
+        (supports_vlan, "supportsVlanCfg"),
+        (supports_vpls, "supportsVplsCfg"),
+        (supports_vxlan, "supportsVxlanCfg"),
+    ):
+        if value is not None:
+            intents[f"typeFields.{wire_field}"] = value
+    for value, wire_path in (
+        (sdp_support, "typeFields.specific.sdpSupport"),
+        (is_igmp_source, "typeFields.specific.isIgmpSource"),
+        (specific_type, "typeFields.specific.type"),
+        (codec_format, "typeFields.generic.codecFormat"),
+        (multiplicity, "typeFields.generic.multiplicity"),
+        (codec_public, "typeFields.generic.public"),
+        (extra_formats, "typeFields.generic.extraFormats"),
+        (bidir_partner_id, "typeFields.generic.bidirPartnerId"),
+        (partner_config, "typeFields.generic.partnerConfig"),
+        (service_id, "typeFields.generic.serviceId"),
+        (main_src_info, "typeFields.generic.mainSrcInfo"),
+        (main_dst_info, "typeFields.generic.mainDstInfo"),
+        (spare_src_info, "typeFields.generic.spareSrcInfo"),
+        (spare_dst_info, "typeFields.generic.spareDstInfo"),
+        (main_destination_port, "typeFields.generic.mainDstInfo.port"),
+        (spare_destination_port, "typeFields.generic.spareDstInfo.port"),
+    ):
+        if value is not None:
+            intents[wire_path] = list(value) if wire_path.endswith("extraFormats") else value
+    return intents
+
+
 class _Staged(InspectInternalModel):
     kind: str
     entity_id: str
@@ -887,9 +1017,15 @@ def _is_single_editable(obj: Any) -> bool:
     return isinstance(obj, (InspectDevice, InspectVertex, InspectEdge, InspectModule))
 
 
+def _require_live_object(snapshot: InspectSnapshot, obj: Editable) -> None:
+    """Reject a domain object that is not bound to ``snapshot``, or a snapshot ``refresh()`` replaced."""
+    if getattr(snapshot, "replaced", False) or obj.snapshot is not snapshot:
+        raise InspectSnapshotReplacedError(obj.id)
+
+
 def _stage_editable(
     tx: InspectTransaction,
-    snapshot: "InspectSnapshot",
+    snapshot: InspectSnapshot,
     obj: Editable,
 ) -> list[tuple[str, str]]:
     """Stage pending edits for ``obj`` (and cascade children for a device). Returns flushed keys."""
@@ -994,7 +1130,7 @@ def _conflict_priority_to_wire(value: InspectConfigPriority | int | str) -> int 
 
 
 def _merged_weight_factors(
-    baseline: Any, bandwidth_weight_factor: Optional[int], weight_per_service: Optional[int]
+    baseline: Any, bandwidth_weight_factor: int | None, weight_per_service: int | None
 ) -> dict[str, Any]:
     """Merge the requested weight-factor changes onto a deep copy of the baseline ``weightFactors``
     (a nested dict), preserving untouched sub-values (e.g. ``service.max``)."""
@@ -1085,4 +1221,4 @@ def _pair_ids_for_edge(edge_id: str) -> tuple[str, ...]:
     return (f"{dev_a}::{dev_b}", f"{dev_b}::{dev_a}")
 
 
-__all__ = ["InspectTransaction", "CommitResult"]
+__all__ = ["CommitResult", "InspectTransaction"]

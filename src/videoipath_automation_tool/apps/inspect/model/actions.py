@@ -51,7 +51,9 @@ class InspectApiLookupInspectDeviceResponseData(InspectApiBaseModel, ApiResponse
     fields: InspectApiLookupInspectDeviceFields
 
 
-class InspectApiLookupInspectDeviceResponse(InspectApiBaseModel, ApiResponseBaseModel[InspectApiLookupInspectDeviceResponseData]):
+class InspectApiLookupInspectDeviceResponse(
+    InspectApiBaseModel, ApiResponseBaseModel[InspectApiLookupInspectDeviceResponseData]
+):
     pass
 
 
@@ -155,7 +157,9 @@ class InspectApiLookupVertexResponse(InspectApiBaseModel, ApiResponseBaseModel[I
     pass
 
 
-class InspectApiLookupVerticesResponse(InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupVertexResponseData]]):
+class InspectApiLookupVerticesResponse(
+    InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupVertexResponseData]]
+):
     pass
 
 
@@ -195,7 +199,9 @@ class InspectApiLookupEdgeResponseItem(InspectApiBaseModel):
     toDevice: str | None = None
 
 
-class InspectApiLookupEdgesResponse(InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupEdgeResponseItem]]):
+class InspectApiLookupEdgesResponse(
+    InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupEdgeResponseItem]]
+):
     pass
 
 
@@ -212,7 +218,9 @@ class InspectApiLookupSyncInfoItem(InspectApiBaseModel):
     update: dict[str, Any] = Field(default_factory=dict)
 
 
-class InspectApiLookupSyncInfoResponse(InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupSyncInfoItem]]):
+class InspectApiLookupSyncInfoResponse(
+    InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupSyncInfoItem]]
+):
     pass
 
 
@@ -255,11 +263,11 @@ __all__ = [
     "InspectApiLookupSyncInfoItem",
     "InspectApiLookupSyncInfoRequest",
     "InspectApiLookupSyncInfoResponse",
-    "InspectApiLookupVerticesRequest",
-    "InspectApiLookupVerticesResponse",
     "InspectApiLookupVertexRequest",
     "InspectApiLookupVertexResponse",
     "InspectApiLookupVertexResponseData",
+    "InspectApiLookupVerticesRequest",
+    "InspectApiLookupVerticesResponse",
     "InspectApiSyncDevicesRequest",
     "InspectApiSyncDevicesRequestData",
     "InspectApiVertexControlProps",

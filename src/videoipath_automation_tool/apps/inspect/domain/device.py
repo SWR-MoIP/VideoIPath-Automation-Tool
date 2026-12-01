@@ -143,12 +143,15 @@ class InspectDevice(InspectEditableModel):
 
     @property
     def alarms(self) -> list[InspectAlarm]:
-        """Active alarms correlated to this device (worst severity first)."""
+        """Active alarms correlated to this device: worst ``severity`` first, ties broken by worst
+        ``sa``, then by alarm identity (``alertId``, ``pointId``, ``component``, ``_id``). The order
+        does not depend on the server's response order."""
         return self.snapshot.get_alarms_for_device(self.id)
 
     @property
     def status_message(self) -> str | None:
-        """Message of the worst active alarm on this device, if any."""
+        """GUI text (``message``) of the first alarm in :attr:`alarms`, if any: the worst active alarm,
+        with the documented tie-break when several alarms share the worst severity."""
         alarms = self.alarms
         return alarms[0].message if alarms else None
 
@@ -279,7 +282,9 @@ class InspectDevice(InspectEditableModel):
         """Filter this device's ports by their vertices' attributes.
 
         ``vertex_type`` is the port-level direction (``"BiDirectional"`` for a two-vertex port, else
-        the single vertex's direction); ``active`` / ``controlled`` / ``endpoint`` aggregate the
+        the single vertex's direction). ``"BiDirectional"`` therefore matches both double ports and
+        ports with a single vertex of that type; :attr:`InspectPort.is_bidirectional` tells them
+        apart. ``active`` / ``controlled`` / ``endpoint`` aggregate the
         port's vertices (True if any vertex is True, False only if all are known False). These are
         evaluated offline from the already-hydrated ``vertexInfo``. ``kind`` (``"generic"`` / ``"ip"``
         / ``"codec"`` / ``"router"``) requires the vertex edit form: uncached vertices are resolved

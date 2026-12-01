@@ -55,8 +55,12 @@ from videoipath_automation_tool.apps.inspect.model.virtual import (
     InspectApiVirtualTemplateItem,
 )
 from videoipath_automation_tool.connector.vip_connector import VideoIPathConnector
-from videoipath_automation_tool.utils.cross_app_utils import create_fallback_logger, extract_items_from_rsp, \
-    build_post_envelope, extract_header_dict_from_rsp
+from videoipath_automation_tool.utils.cross_app_utils import (
+    build_post_envelope,
+    create_fallback_logger,
+    extract_header_dict_from_rsp,
+    extract_items_from_rsp,
+)
 
 from . import queries
 
@@ -112,7 +116,9 @@ class InspectAPI:
     def get_collector_full(self) -> InspectApiCollectorResponse:
         """The full collector aggregate (eager / fallback mode)."""
         response = self.vip_connector.rest.get(queries.collector_full(), allow_projection=True)
-        return InspectApiCollectorResponse.model_validate({"data": response.data, "header": extract_header_dict_from_rsp(response)})
+        return InspectApiCollectorResponse.model_validate(
+            {"data": response.data, "header": extract_header_dict_from_rsp(response)}
+        )
 
     # --- Virtual device / port-template reads ---
 

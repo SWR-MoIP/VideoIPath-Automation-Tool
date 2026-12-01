@@ -24,7 +24,7 @@ from videoipath_automation_tool.apps.inspect.model.common import (
     InspectVertexType,
 )
 from videoipath_automation_tool.apps.inspect.model.ngraph import InspectApiNGraphElementType
-from videoipath_automation_tool.utils.cross_app_models import ApiResponseDataBaseModel, ApiResponseBaseModel
+from videoipath_automation_tool.utils.cross_app_models import ApiResponseBaseModel, ApiResponseDataBaseModel
 
 
 class InspectApiVirtualPortFromTemplate(InspectApiBaseModel):
@@ -86,7 +86,9 @@ class InspectApiUpdateVirtualInstancesResponseData(InspectApiBaseModel, ApiRespo
     validation: InspectApiUpdateVirtualInstancesValidation
 
 
-class InspectApiUpdateVirtualInstancesResponse(InspectApiBaseModel, ApiResponseBaseModel[InspectApiUpdateVirtualInstancesResponseData]):
+class InspectApiUpdateVirtualInstancesResponse(
+    InspectApiBaseModel, ApiResponseBaseModel[InspectApiUpdateVirtualInstancesResponseData]
+):
     pass
 
 

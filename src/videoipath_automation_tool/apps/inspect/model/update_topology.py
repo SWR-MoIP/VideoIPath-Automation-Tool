@@ -16,7 +16,7 @@ from videoipath_automation_tool.apps.inspect.model.common import (
 from videoipath_automation_tool.apps.inspect.model.ngraph import (
     InspectApiNGraphResourceTransform,
 )
-from videoipath_automation_tool.utils.cross_app_models import ApiResponseDataBaseModel, ApiResponseBaseModel
+from videoipath_automation_tool.utils.cross_app_models import ApiResponseBaseModel, ApiResponseDataBaseModel
 
 # The verified per-kind write shapes (2025.4.9):
 # - replaceDevices takes the device *edit form* (lookupInspectDevice.fields); the raw baseDevice
@@ -78,7 +78,7 @@ class InspectApiUpdateTopologyResponseData(InspectApiBaseModel, ApiResponseDataB
 class InspectApiUpdateTopologyResponse(InspectApiBaseModel, ApiResponseBaseModel[InspectApiUpdateTopologyResponseData]):
     @property
     def committed(self) -> bool:
-        """ Alias to .success() """
+        """Alias to .success()"""
         return self.success
 
 

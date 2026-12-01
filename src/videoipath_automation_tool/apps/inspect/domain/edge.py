@@ -83,7 +83,8 @@ class InspectEdge(InspectEditableModel):
 
     @property
     def alarms(self) -> list[InspectAlarm]:
-        """Active alarms correlated to this edge or its pair (worst severity first)."""
+        """Active alarms correlated to this edge or its pair, in the same order as
+        :attr:`InspectDevice.alarms`."""
         return self.snapshot.get_alarms_for_edge(self.id, pair_id=self.pair_id)
 
     @property
@@ -213,7 +214,7 @@ class InspectEdge(InspectEditableModel):
         return self._staged_or("bandwidth", lambda: self._form_get("bandwidth"))
 
     @bandwidth_capacity.setter
-    def bandwidth_capacity(self, value: float | int) -> None:
+    def bandwidth_capacity(self, value: float) -> None:
         self._stage("bandwidth", value)
 
     @property

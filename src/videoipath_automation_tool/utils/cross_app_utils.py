@@ -33,7 +33,7 @@ def format_repr(obj: object, /, **fields: Any) -> str:
         if callable(value):
             try:
                 value = value()
-            except Exception:  # noqa: BLE001, S112
+            except Exception:
                 # Representations must not fail because an optional property is unavailable.
                 continue
         if value is not None:

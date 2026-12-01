@@ -18,10 +18,17 @@ projections here are deliberately trimmed to stay well within the URI limit.
 
 from __future__ import annotations
 
-from videoipath_automation_tool.utils.cross_app_utils import build_req_path_data
+from videoipath_automation_tool.utils.cross_app_utils import (
+    MAX_QUERY_LENGTH,
+    build_req_path_data,
+    encode_req_path,
+)
 
-# Base for all collector data reads.
-_DATA = "/rest/v2/data"
+
+def encode(path: str) -> str:
+    """Percent-encode a collector query path while preserving projection grammar characters."""
+    return encode_req_path(path)
+
 
 def device_skeleton() -> str:
     """GET path for the device skeleton (all devices, no module/port detail)."""
@@ -118,12 +125,14 @@ _EDGE_LEAN_TAIL = (
 )
 _EDGE_SKELETON = "/status/collector/externalEdgesByDeviceKey/*" + _EDGE_LEAN_TAIL
 
-# Services / paths section: serviceFields (endpoints, labels, status) + per-hop path structure.
+# Services / paths section: serviceFields (endpoint pids, labels, status) + per-hop path.
+# Three pops after generic/descriptor/** land back on the path item: two would look up
+# serviceStatus and path under generic, which is empty on 2025.4.9. Verified against full mode.
 _PATHS_SECTION = (
     "/status/collector/inspect/paths/*"
-    "/serviceFields/bid,from,fromLabel,isMain,to,toLabel"
+    "/serviceFields/bid,from,fromLabel,fromPid,isMain,to,toLabel,toPid"
     "/.../generic/descriptor/**"
-    "/.../.../serviceStatus/**"
+    "/.../.../.../serviceStatus/**"
     "/.../.../.../path/*/bid,ipDesc"
     "/.../structure/deviceId,deviceLabel,devicePid"
     "/.../inputStatus,outputStatus/label,pid"
@@ -145,6 +154,7 @@ _VIRTUAL_DEVICES = "/status/network/virtualDevices/**"
 
 
 __all__ = [
+    "MAX_QUERY_LENGTH",
     "alarms_section",
     "collector_full",
     "config_factory_labels",
@@ -153,6 +163,7 @@ __all__ = [
     "driver_factory_labels",
     "edge_pair",
     "edge_skeleton",
+    "encode",
     "paths_section",
     "virtual_devices",
     "virtual_templates",

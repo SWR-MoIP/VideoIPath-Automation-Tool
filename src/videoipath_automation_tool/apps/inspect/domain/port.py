@@ -99,7 +99,9 @@ class InspectPort(InspectFrozenModel):
     ``factory_label`` are read-only. Navigate to the owning module via :attr:`module` (use
     ``port.module.id``). All vertex-specific configuration (direction, active/controlled/endpoint,
     IP/codec fields, SIPS, control, …) lives on the vertices reachable via :attr:`vertex_out` /
-    :attr:`vertex_in`.
+    :attr:`vertex_in` (double ports and single ``Out`` / ``In`` vertices), :attr:`vertex_internal`,
+    :attr:`vertex_bidirectional` (a *single* vertex of that type), or :attr:`vertices` (all of them,
+    whatever their type).
     """
 
     snapshot: InspectSnapshot
@@ -142,7 +144,7 @@ class InspectPort(InspectFrozenModel):
 
     @property
     def alarms(self) -> list[InspectAlarm]:
-        """Active alarms correlated to this port (worst severity first)."""
+        """Active alarms correlated to this port, in the same order as :attr:`InspectDevice.alarms`."""
         return self.snapshot.get_alarms_for_port(self.id, device_id=self.indexed.device_id)
 
     @property
@@ -180,10 +182,36 @@ class InspectPort(InspectFrozenModel):
         return self._vertex_by_type("In")
 
     @property
+    def vertex_internal(self) -> InspectVertex | None:
+        """The single vertex whose ``vertexType`` is ``Internal`` (e.g. on network switches);
+        ``None`` otherwise."""
+        return self._vertex_by_type("Internal")
+
+    @property
+    def vertex_bidirectional(self) -> InspectVertex | None:
+        """The *single* vertex whose ``vertexType`` is ``BiDirectional``; ``None`` otherwise.
+
+        Always ``None`` on a double port (:attr:`is_bidirectional`): its two vertices are reached
+        via :attr:`vertex_out` / :attr:`vertex_in`.
+        """
+        if self.is_bidirectional:
+            return None
+        return self._vertex_by_type("BiDirectional")
+
+    @property
+    def vertices(self) -> list[InspectVertex]:
+        """Every vertex this port carries, whatever its ``vertexType`` (``Out`` / ``In`` /
+        ``Internal`` / ``BiDirectional`` / ``Undecided`` / future types). Vertex lookups are batched,
+        as for :attr:`InspectModule.vertices`."""
+        self.snapshot.get_vertex_details_many([vertex_id for vertex_id, _ in self._vertex_sides()])
+        return self._vertices()
+
+    @property
     def edges(self) -> list[InspectEdge]:
-        """The edges incident on this port. The Inspect read view (``externalEdgesByDeviceKey``) keys
-        edge endpoints by *port* — with a UUID edge id and only a direction hint in the endpoint label
-        — so edges are exposed at the port level here, not per vertex."""
+        """The directed edges incident on this port, incoming and outgoing. The Inspect read view
+        (``externalEdgesByDeviceKey``) keys edge endpoints by *port* — with a UUID edge id and only a
+        direction hint in the endpoint label — so edges are exposed at the port level here, not per
+        vertex."""
         port_id = self.id
         if not port_id:
             return []
@@ -206,21 +234,29 @@ class InspectPort(InspectFrozenModel):
         return None
 
     def _vertices(self) -> list[InspectVertex]:
-        """All typed vertex views this port carries (including Internal/Undecided). Prefer
-        :attr:`vertex_out` / :attr:`vertex_in` for the public API."""
+        """All typed vertex views this port carries, without batching the lookups first. Public
+        callers use :attr:`vertices`."""
         return [
             self.snapshot.get_vertex(vid, vertex_info=side, port_factory_label=self.factory_label)
             for vid, side in self._vertex_sides()
         ]
 
     def _vertex_sides(self) -> list[tuple[str, InspectApiSingleVertexInfo]]:
-        """(vertex id, its offline ``vertexInfo`` side) for each vertex the port carries."""
+        """(vertex id, its offline ``vertexInfo`` side) for each vertex the port carries.
+
+        A single vertex keeps its ``vertexType``. On a double vertex the ``out`` and ``in`` keys are
+        the direction when a side omits ``vertexType``; an explicit value still wins.
+        """
         info = self.indexed.port.parsed_vertex_info
         if info is None:
             return []
         if isinstance(info, InspectApiSingleVertexInfo):
             return [(info.id, info)] if info.id else []
-        return [(side.id, side) for side in (info.out, info.in_) if side is not None and side.id]
+        return [
+            (side.id, side)
+            for side in (_side_with_direction(info.out, "Out"), _side_with_direction(info.in_, "In"))
+            if side is not None and side.id
+        ]
 
     def _offline_vertices(self) -> list[InspectVertex]:
         """Base vertex views built purely from the offline ``vertexInfo`` (no lookup). Used for
@@ -228,6 +264,13 @@ class InspectPort(InspectFrozenModel):
         from videoipath_automation_tool.apps.inspect.domain.vertex import InspectVertex
 
         return [InspectVertex(snapshot=self.snapshot, id=vid, vertex_info=side) for vid, side in self._vertex_sides()]
+
+
+def _side_with_direction(side: InspectApiSingleVertexInfo | None, direction: str) -> InspectApiSingleVertexInfo | None:
+    """Fill a missing ``vertexType`` from the double-port side key (``out`` -> ``Out``, ``in`` -> ``In``)."""
+    if side is None or side.vertexType:
+        return side
+    return side.model_copy(update={"vertexType": direction})
 
 
 def _ports_to_count_by_template(

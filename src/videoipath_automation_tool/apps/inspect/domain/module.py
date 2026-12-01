@@ -12,7 +12,7 @@ from videoipath_automation_tool.apps.inspect.model.common import (
     format_repr,
 )
 from videoipath_automation_tool.apps.inspect.model.virtual import InspectApiVirtualModule
-from videoipath_automation_tool.apps.inspect.snapshot import InspectSnapshot, _STAGED_MISSING
+from videoipath_automation_tool.apps.inspect.snapshot import _STAGED_MISSING, InspectSnapshot
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.domain.alarm import InspectAlarm
@@ -84,7 +84,7 @@ class InspectModule(InspectEditableModel):
 
     @property
     def alarms(self) -> list[InspectAlarm]:
-        """Active alarms correlated to this module (worst severity first)."""
+        """Active alarms correlated to this module, in the same order as :attr:`InspectDevice.alarms`."""
         return self.snapshot.get_alarms_for_module(self.device_id, self.module_id)
 
     @property
