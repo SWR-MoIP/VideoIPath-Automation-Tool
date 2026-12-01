@@ -38,10 +38,7 @@ from videoipath_automation_tool.apps.inspect.control import (
     validate_vertex_intents,
 )
 from videoipath_automation_tool.apps.inspect.errors import (
-    InspectCommitConflictError,
     InspectCommitError,
-    InspectConflict,
-    InspectEntityNotFoundError,
     InspectError,
     InspectSnapshotReplacedError,
     InspectUnsupportedFieldError,
@@ -70,6 +67,11 @@ from videoipath_automation_tool.apps.inspect.model.tags import module_resource_i
 from videoipath_automation_tool.apps.inspect.model.update_topology import (
     InspectApiUpdateTopologyData,
     InspectApiUpdateTopologyResponse,
+)
+from videoipath_automation_tool.utils.cross_app_errors import (
+    ApiCommitConflict,
+    ApiCommitConflictError,
+    ApiEntityNotFoundError,
 )
 
 if TYPE_CHECKING:
@@ -428,7 +430,7 @@ class InspectTransaction:
 
         With ``also_opposite`` the same changes are staged on the opposite directed edge (the reverse
         ``.out`` <-> ``.in`` edge, as the Inspect UI's "apply changes to opposite directed edge"
-        option does); raises ``InspectEntityNotFoundError`` if that opposite edge does not exist.
+        option does); raises ``ApiEntityNotFoundError`` if that opposite edge does not exist.
         """
         fields = {
             "label": label,
@@ -450,7 +452,7 @@ class InspectTransaction:
         if also_opposite:
             opposite_id = _opposite_edge_id(edge_id)
             if self._lookup_edge_form(opposite_id) is None:
-                raise InspectEntityNotFoundError(opposite_id, kind="edge")
+                raise ApiEntityNotFoundError(opposite_id, kind="edge")
             self._apply_edge_update(opposite_id, fields)
         return self
 
@@ -559,7 +561,7 @@ class InspectTransaction:
         afterward via ``assignTag`` / ``unassignTag`` (not one atomic server transaction).
 
         Raises:
-            InspectCommitConflictError: a staged entity changed on the server since staging.
+            ApiCommitConflictError: a staged entity changed on the server since staging.
             InspectCommitError: the server rejected the topology commit (validation or apply gate).
             InspectError: a module tag assign/unassign action failed.
         """
@@ -599,7 +601,7 @@ class InspectTransaction:
     def rebase(self) -> InspectTransaction:
         """Re-fetch baselines for all staged entities, keeping the recorded intents.
 
-        Use after ``InspectCommitConflictError`` to move the staged changes onto current server
+        Use after ``ApiCommitConflictError`` to move the staged changes onto current server
         state; then ``commit()`` again. Intents that themselves target a concurrently-changed field
         will overwrite that change (last-writer-wins for the intent). Module tag baselines are
         refreshed from the bound snapshot when present.
@@ -679,7 +681,7 @@ class InspectTransaction:
             )
         device_id = _device_of(module_id)
         if self._snapshot.get_module(device_id, module_id) is None:
-            raise InspectEntityNotFoundError(module_id, kind="module")
+            raise ApiEntityNotFoundError(module_id, kind="module")
         baseline_tags = self._module_local_tags(module_id)
         entry = _Staged(
             kind=_MODULE,
@@ -740,7 +742,7 @@ class InspectTransaction:
             return self._lookup_vertex_form(entity_id, required=True)
         form = self._lookup_edge_form(entity_id)
         if form is None:
-            raise InspectEntityNotFoundError(entity_id, kind="edge")
+            raise ApiEntityNotFoundError(entity_id, kind="edge")
         return form
 
     def _lookup_device_form(self, device_id: str, required: bool) -> InspectApiLookupInspectDeviceFields | None:
@@ -748,7 +750,7 @@ class InspectTransaction:
             response = self._api.lookup_inspect_device(device_id)
         except Exception as exc:  # connector-level miss
             if required:
-                raise InspectEntityNotFoundError(device_id, kind="device") from exc
+                raise ApiEntityNotFoundError(device_id, kind="device") from exc
             return None
         return response.data.fields
 
@@ -757,7 +759,7 @@ class InspectTransaction:
         item = response.data.get(vertex_id)
         if item is None:
             if required:
-                raise InspectEntityNotFoundError(vertex_id, kind="vertex")
+                raise ApiEntityNotFoundError(vertex_id, kind="vertex")
             return None
         return item.fields
 
@@ -770,21 +772,21 @@ class InspectTransaction:
 
     def _check_conflicts(self) -> None:
         current = self._refetch_baselines()
-        conflicts: list[InspectConflict] = []
+        conflicts: list[ApiCommitConflict] = []
         for entry in self._entries.values():
             if entry.kind == _MODULE or entry.remove or entry.is_new or entry.baseline_dump is None:
                 continue
             key = (entry.kind, entry.entity_id)
             server_form = current.get(key)
             if server_form is None:
-                conflicts.append(InspectConflict(entry.entity_id, entry.kind, {"__exists__": (True, False)}))
+                conflicts.append(ApiCommitConflict(entry.entity_id, entry.kind, {"__exists__": (True, False)}))
                 continue
             server_dump = server_form.model_dump(mode="json")
             if server_dump != entry.baseline_dump:
                 diffs = _field_diffs(entry.baseline_dump, server_dump)
-                conflicts.append(InspectConflict(entry.entity_id, entry.kind, diffs))
+                conflicts.append(ApiCommitConflict(entry.entity_id, entry.kind, diffs))
         if conflicts:
-            raise InspectCommitConflictError(conflicts)
+            raise ApiCommitConflictError(conflicts)
 
     def _refetch_baselines(self) -> dict[tuple[str, str], Any]:
         """Batched re-fetch of every conflict-checkable staged entity's current server form."""

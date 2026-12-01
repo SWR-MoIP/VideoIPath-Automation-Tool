@@ -19,7 +19,6 @@ import threading
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from enum import Enum
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +45,7 @@ from videoipath_automation_tool.apps.inspect.model.common import (
     InspectSeverity,
     format_repr,
 )
+from videoipath_automation_tool.utils.cross_app_models import HydrationLevel
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.api import InspectAPI
@@ -60,11 +60,6 @@ if TYPE_CHECKING:
         InspectApiEdgeForm,
         InspectApiLookupVertexResponseData,
     )
-
-
-class HydrationLevel(str, Enum):
-    SKELETON = "skeleton"
-    FULL = "full"
 
 
 class InspectSnapshot:

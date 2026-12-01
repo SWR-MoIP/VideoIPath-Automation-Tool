@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
+
+from pydantic import Field, model_serializer
+
+from videoipath_automation_tool.utils.cross_app_models import ApiBaseModel, InternalModel
+
+if TYPE_CHECKING:
+    from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSnapshot
+
+_T = TypeVar("_T")
+_STAGED_MISSING = object()
+
+
+class UacApiBaseModel(ApiBaseModel):
+    """Base for UAC wire models."""
+
+
+class UacEditableModel(InternalModel, ABC):
+    """Mutable UAC domain view whose setters stage field-level update intents."""
+
+    snapshot: UacSnapshot
+
+    @property
+    @abstractmethod
+    def _edit_kind(self) -> Literal["user", "domain", "role", "permission_template"]:
+        """Snapshot staging namespace for this entity."""
+
+    def _stage(self, field: str, value: Any) -> None:
+        self.snapshot.stage_edit(self._edit_kind, self.id, field, value)
+
+    def _staged(self, field: str) -> Any:
+        return self.snapshot.get_staged_value(self._edit_kind, self.id, field)
+
+    def _staged_or(
+        self,
+        field: str,
+        fallback: Callable[[], _T],
+        *,
+        adapt: Callable[[Any], _T] | None = None,
+    ) -> _T:
+        staged = self._staged(field)
+        if staged is not _STAGED_MISSING:
+            return adapt(staged) if adapt is not None else staged
+        return fallback()
+
+
+class UacDescription(UacApiBaseModel):
+    label: str = ""
+    description: str = Field(default="", alias="desc")
+
+
+class UacPermissionAssignment(UacApiBaseModel):
+    role_ids: list[str] = Field(default_factory=list, alias="roleIds")
+    direct: Any | None = None
+
+
+class UacDomainPermissions(UacApiBaseModel):
+    global_: UacPermissionAssignment = Field(default_factory=UacPermissionAssignment, alias="global")
+    home: UacPermissionAssignment = Field(default_factory=UacPermissionAssignment)
+    specific: dict[str, UacPermissionAssignment] = Field(default_factory=dict)
+
+
+class UacPermissionRule(UacApiBaseModel):
+    verbs: list[str] = Field(default_factory=list)
+    inherited: list[str] = Field(default_factory=list)
+
+
+class UacRolePermissions(UacApiBaseModel):
+    by_resource_type: dict[str, UacPermissionRule] = Field(default_factory=dict, alias="byResourceType")
+
+
+class UacAdhocPermissions(UacApiBaseModel):
+    type: Literal["adhoc"] = "adhoc"
+    permissions: UacDomainPermissions = Field(default_factory=UacDomainPermissions)
+
+    @model_serializer
+    def _serialize_complete(self) -> dict[str, Any]:
+        return {
+            "type": self.type,
+            "permissions": self.permissions.model_dump(mode="json", by_alias=True),
+        }
+
+
+class UacTemplatePermissions(UacApiBaseModel):
+    type: Literal["template"] = "template"
+    template_id: str = Field(alias="templateId")
+
+    @model_serializer
+    def _serialize_complete(self) -> dict[str, Any]:
+        return {"type": self.type, "templateId": self.template_id}
+
+
+UacUserPermissions = UacAdhocPermissions | UacTemplatePermissions
+
+
+__all__ = [
+    "UacAdhocPermissions",
+    "UacApiBaseModel",
+    "UacDescription",
+    "UacDomainPermissions",
+    "UacPermissionAssignment",
+    "UacPermissionRule",
+    "UacRolePermissions",
+    "UacTemplatePermissions",
+    "UacUserPermissions",
+]
