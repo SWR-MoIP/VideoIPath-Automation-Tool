@@ -172,6 +172,7 @@ class InventoryAPI:
         self._logger.debug(
             f"Device with id '{online_device.configuration.id}' added successfully to VideoIPath-Inventory."
         )
+        self._warn_if_descriptor_not_kept(device, online_device)
 
         if not clear_uuid_after_add:
             self._logger.debug("Skip removing tracking ID ('uuid' meta field) from device configuration.")
@@ -258,6 +259,7 @@ class InventoryAPI:
             status_fetch_retry=status_fetch_retry,
         )
         self._logger.debug(f"Device with id '{device.configuration.id}' updated successfully.")
+        self._warn_if_descriptor_not_kept(device, online_device)
         return online_device
 
     def remove_device(self, device_id: str) -> ResponseRPC:
@@ -366,6 +368,29 @@ class InventoryAPI:
         self._logger.debug(f"Device with id '{device.configuration.id}' fetched successfully.")
 
         return device
+
+    def _warn_if_descriptor_not_kept(self, sent: InventoryDevice, stored: InventoryDevice) -> None:
+        """Warn when the inventory stored another label or description than the one sent.
+
+        VideoIPath 2026 sets the inventory label (``<driver> [<address>]``) and description itself and
+        ignores the ones sent with ``updateDevices`` (verified on 2026.4.2: the label with the mock and
+        Arista drivers, the description with the mock driver).
+        """
+        fields = {
+            "label": (sent.configuration.label, stored.configuration.label),
+            "description": (sent.configuration.description, stored.configuration.description),
+        }
+        lost = {name: values for name, values in fields.items() if values[0] and values[0] != values[1]}
+        if not lost:
+            return
+        details = ", ".join(
+            f"{name} '{sent_value}' (now '{stored_value}')" for name, (sent_value, stored_value) in lost.items()
+        )
+        self._logger.warning(
+            f"VideoIPath did not keep the {details} of device '{stored.configuration.id}'. VideoIPath 2026 "
+            "sets the inventory label and description itself; set them in the topology (InspectApp) and "
+            "find the device by its label with label_search_mode='canonical_label'."
+        )
 
     # --- Helper Methods ---
     def check_device_id_exists(self, device_id: str) -> bool:
@@ -483,6 +508,10 @@ class InventoryAPI:
     # --- Targeted Device Lookup Methods ---
     def get_device_id_by_user_defined_label(self, label: str) -> str | list[str] | None:
         """Method to get a device id by user-defined label from VideoIPath-Inventory
+
+        The user-defined label is the inventory label (``config.desc.label``). VideoIPath 2026 sets it
+        itself (``<driver> [<address>]``); there a device's own label is its topology label, which
+        :meth:`get_device_id_by_canonical_label` finds.
 
         Args:
             label (str): User-defined label
