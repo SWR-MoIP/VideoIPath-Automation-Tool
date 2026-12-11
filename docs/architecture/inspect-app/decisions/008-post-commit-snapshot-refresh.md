@@ -18,9 +18,20 @@ fallback for sections. After a successful commit:
    update per-entity fetch timestamps.
 4. **Sections go stale, not eager** — services and alarms re-load lazily on next
    access.
-5. **No retry window** — on 2025.4.9 the collector projection updates
-   effectively synchronously with the commit (~25 ms to first-poll visibility).
-   The targeted re-fetch doubles as the verification read.
+5. **Bounded wait for the collector** — on an idle server (2025.4.9) the
+   collector projection updates effectively synchronously with the commit
+   (~25 ms to first-poll visibility), so the targeted re-fetch doubles as the
+   verification read. On a busy one (2025.4.27 right after the e2e sweep
+   removed many devices) it shows the commit later: the re-fetch 7 ms after the
+   commit still had the old device label. So the transaction passes what it
+   committed (device fields, added and removed edges), and the re-fetched
+   devices and edge pairs that do not show it yet are re-fetched again, every
+   0.25 s for up to 10 s. Only device fields the collector shows with the same
+   meaning are compared (`descriptor.label`, `descriptor.desc`, `tags` as a
+   set, `iconType`, `iconSize`, `coordinates` as numbers); vertex fields and
+   edge fields such as `weight` are not in the collector under the same name,
+   so they are not waited for. Whatever still lags after 10 s is logged and
+   marked stale (re-read on its next access); the commit result stands.
 
 A failed commit changes nothing server-side — the snapshot is left untouched.
 

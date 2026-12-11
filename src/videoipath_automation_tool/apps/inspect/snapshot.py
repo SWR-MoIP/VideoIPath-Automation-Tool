@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -548,13 +549,23 @@ class InspectSnapshot:
         device_ids: list[str] | None = None,
         pair_ids: list[str] | None = None,
         mark_paths_stale: bool = True,
+        *,
+        expected_device_fields: dict[str, dict[str, Any]] | None = None,
+        expected_edges: dict[str, bool] | None = None,
     ) -> None:
         """Targeted refresh after a successful commit: drop removed entities locally, re-fetch the
         affected devices and edge pairs, and mark the services section stale.
 
+        ``expected_device_fields`` (device id -> committed wire fields, e.g. ``descriptor.label``) and
+        ``expected_edges`` (edge id -> whether it exists after the commit) describe the commit. The
+        collector can show a commit a moment late (seen on a busy 2025.4.27), so the re-fetched devices
+        and edge pairs that do not show it yet are re-fetched again, for up to 10 s. Whatever still
+        lags then is logged and marked stale (re-fetched on its next access).
+
         Never raises: a failed re-fetch marks the entity stale (re-fetched lazily on next access)
         and logs, so a post-commit hook cannot lose the caller's already-successful commit result.
         """
+        started = _now()
         self._apply_removals(removed_ids or [])
         if self._fetcher is not None:
             for device_id in device_ids or []:
@@ -562,6 +573,7 @@ class InspectSnapshot:
                     self._try_refresh_device(device_id)
             for pair_id in pair_ids or []:
                 self._try_refresh_edge_pair(pair_id)
+            self._await_post_commit(started, expected_device_fields or {}, expected_edges or {}, pair_ids or [])
         if mark_paths_stale:
             self._mark_paths_stale()
             self._mark_alarms_stale()
@@ -670,6 +682,60 @@ class InspectSnapshot:
         except Exception as exc:
             self._stale_devices.add(device_id)
             _logger.warning("Inspect snapshot: preload of device '%s' failed: %s", device_id, exc)
+
+    def _await_post_commit(
+        self,
+        started: datetime,
+        device_fields: dict[str, dict[str, Any]],
+        edges: dict[str, bool],
+        pair_ids: list[str],
+    ) -> None:
+        """Re-fetch devices / edge pairs until they show the commit, bounded (see :meth:`apply_post_commit`)."""
+        deadline = time.monotonic() + _POST_COMMIT_WAIT
+        while True:
+            lagging_devices = {
+                device_id: fields
+                for device_id, wanted in device_fields.items()
+                if (fields := self._lagging_device_fields(device_id, wanted, started))
+            }
+            lagging_edges = [edge_id for edge_id, exists in edges.items() if self._edge_listed(edge_id) != exists]
+            if not lagging_devices and not lagging_edges:
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(_POST_COMMIT_POLL_INTERVAL)
+            for device_id in lagging_devices:
+                self._try_refresh_device(device_id)
+            if lagging_edges:
+                for pair_id in pair_ids:
+                    self._try_refresh_edge_pair(pair_id)
+
+        self._stale_devices.update(lagging_devices)
+        if lagging_edges:
+            self._stale_pairs.update(pair_ids)
+        lagging = [f"{device_id} ({', '.join(fields)})" for device_id, fields in lagging_devices.items()]
+        lagging += [f"edge {edge_id} ({'added' if edges[edge_id] else 'removed'})" for edge_id in lagging_edges]
+        _logger.warning(
+            "Inspect snapshot: %g s after the commit the collector does not show it yet for %s. The server "
+            "accepted the commit; these entities are re-read on their next access.",
+            _POST_COMMIT_WAIT,
+            "; ".join(lagging),
+        )
+
+    def _lagging_device_fields(self, device_id: str, wanted: dict[str, Any], started: datetime) -> list[str]:
+        """Committed fields the device's record does not show yet (only fields the collector shows)."""
+        record = self._devices_by_id.get(device_id)
+        if record is None or record.fetched_at < started:
+            return []  # not re-fetched since the commit (gone, detail-less or failed): nothing to compare
+        return [
+            key
+            for key, value in wanted.items()
+            if key in _DEVICE_COMMIT_FIELDS
+            and not _shows_committed(key, value, _DEVICE_COMMIT_FIELDS[key](record.node))
+        ]
+
+    def _edge_listed(self, edge_id: str) -> bool:
+        return any(edge_id in pair.primary.data or edge_id in pair.secondary.data for pair in self._edge_pairs.values())
 
     def _try_refresh_device(self, device_id: str) -> None:
         """Re-fetch a device; on failure mark it stale (lazy self-heal on next access) and log."""
@@ -1111,9 +1177,48 @@ _SERVICE_ALARM_POINT_PREFIX = "book"
 
 _logger = logging.getLogger("videoipath_automation_tool_inspect_snapshot")
 
+# After a commit: how long to wait for the collector to show it, and how often to re-read (seconds).
+_POST_COMMIT_WAIT = 10.0
+_POST_COMMIT_POLL_INTERVAL = 0.25
+
+# Committed device fields (wire names) that the collector's ``nodeStatus`` shows with the same meaning.
+# Other fields (``sdpStrategy``, ``siteId``, ``localAssignedTags``) are not compared.
+_DEVICE_COMMIT_FIELDS: dict[str, Callable[[InspectApiNodeStatusItem], Any]] = {
+    "descriptor.label": lambda node: node.descriptor.label if node.descriptor else None,
+    "descriptor.desc": lambda node: node.descriptor.desc if node.descriptor else None,
+    "tags": lambda node: node.tags,
+    "iconType": lambda node: node.meta.iconType if node.meta else None,
+    "iconSize": lambda node: node.meta.iconSize if node.meta else None,
+    "coordinates": lambda node: node.meta.coordinates if node.meta else None,
+}
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _shows_committed(key: str, wanted: Any, shown: Any) -> bool:
+    """Whether a collector value shows a committed device field (tags as a set, coordinates as numbers)."""
+    if key == "tags":
+        return set(wanted or []) == set(shown or [])
+    if key == "coordinates":
+        if not isinstance(wanted, dict) or not isinstance(shown, dict):
+            return wanted == shown
+        return all(_same_number(value, shown.get(axis)) for axis, value in wanted.items())
+    return _plain(wanted) == _plain(shown)
+
+
+def _same_number(a: Any, b: Any) -> bool:
+    try:
+        return abs(float(a) - float(b)) < 1e-6
+    except (TypeError, ValueError):
+        return a == b
+
+
+def _plain(value: Any) -> Any:
+    """Enum members as their value; ``None`` as ``""`` (an unset label or description)."""
+    value = getattr(value, "value", value)
+    return "" if value is None else value
 
 
 def _severity_rank(value: Any) -> int:

@@ -904,23 +904,33 @@ class InspectTransaction:
         removed_ids: list[str] = []
         device_ids: set[str] = set()
         pair_ids: set[str] = set()
+        # What the commit changed, so the refresh can wait for the collector to show it.
+        expected_device_fields: dict[str, dict[str, Any]] = {}
+        expected_edges: dict[str, bool] = {}
         for entry in self._entries.values():
             if entry.remove:
                 removed_ids.append(entry.entity_id)
                 if entry.kind == _EDGE:
                     pair_ids.update(_pair_ids_for_edge(entry.entity_id))
+                    expected_edges[entry.entity_id] = False
                 continue
             if entry.kind == _DEVICE:
                 device_ids.add(entry.entity_id)
+                if entry.intents:
+                    expected_device_fields[entry.entity_id] = dict(entry.intents)
             elif entry.kind in (_VERTEX, _MODULE):
                 device_ids.add(_device_of(entry.entity_id))
             elif entry.kind == _EDGE:
                 pair_ids.update(_pair_ids_for_edge(entry.entity_id))
+                if entry.is_new:
+                    expected_edges[entry.entity_id] = True
         self._snapshot.apply_post_commit(
             removed_ids=removed_ids,
             device_ids=list(device_ids),
             pair_ids=list(pair_ids),
             mark_paths_stale=True,
+            expected_device_fields=expected_device_fields,
+            expected_edges=expected_edges,
         )
 
 
