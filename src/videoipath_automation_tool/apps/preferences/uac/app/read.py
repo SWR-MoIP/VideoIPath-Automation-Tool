@@ -6,10 +6,14 @@ from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
 from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSection, UacSnapshot
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from videoipath_automation_tool.apps.preferences.uac.domain import (
+        UacDomain,
         UacLdapServer,
         UacPasswordPolicy,
         UacPermissionTemplate,
+        UacResource,
         UacRole,
         UacUser,
     )
@@ -71,6 +75,53 @@ class UacReadMixin:
 
     def find_permission_template_by_name(self: _HasUacReadState, name: str) -> UacPermissionTemplate | None:
         return self._get_snapshot().find_permission_template_by_name(name)
+
+    # --- Domains ---
+
+    @property
+    def domains(self: _HasUacReadState) -> list[UacDomain]:
+        return self._get_snapshot().get_domains()
+
+    def get_domains(self: _HasUacReadState) -> list[UacDomain]:
+        return self._get_snapshot().get_domains()
+
+    def get_domain(self: _HasUacReadState, domain_id: str) -> UacDomain | None:
+        return self._get_snapshot().get_domain(domain_id)
+
+    def find_domain_by_name(self: _HasUacReadState, name: str) -> UacDomain | None:
+        return self._get_snapshot().find_domain_by_name(name)
+
+    def resolve_domain_ids(self: _HasUacReadState, domains: Iterable[UacDomain | str]) -> list[str]:
+        """Domain ids for domain objects, ids or names.
+
+        Raises:
+            UacEntityNotFoundError: a domain does not exist.
+            ValueError: a name matches several domains.
+        """
+        return self._get_snapshot().resolve_domain_ids(domains)
+
+    def get_domain_names(self: _HasUacReadState, domain_ids: Iterable[str]) -> list[str]:
+        """Domain names for ``domain_ids``, in the same order."""
+        return self._get_snapshot().get_domain_names(domain_ids)
+
+    # --- Resources (domain memberships) ---
+
+    @property
+    def resources(self: _HasUacReadState) -> list[UacResource]:
+        return self._get_snapshot().get_resources()
+
+    def get_resources(self: _HasUacReadState) -> list[UacResource]:
+        """Every resource that is a member of at least one domain."""
+        return self._get_snapshot().get_resources()
+
+    def get_resource(self: _HasUacReadState, resource_type: str, resource_id: str) -> UacResource:
+        """Domain memberships of one resource, e.g. ``get_resource("device", "device1")`` or ``("profile", id)``.
+
+        Always returns a view; a resource without memberships has ``domains == []``.
+        """
+        return self._get_snapshot().get_resource(resource_type, resource_id)
+
+    # --- Read-only configuration ---
 
     @property
     def ldap_servers(self: _HasUacReadState) -> list[UacLdapServer]:

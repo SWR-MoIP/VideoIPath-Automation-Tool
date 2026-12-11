@@ -30,6 +30,26 @@ class UacApiPermissionTemplate(UacApiBaseModel):
     )
 
 
+class UacApiDomain(UacApiBaseModel):
+    id: str = Field(alias="_id")
+    revision: str = Field(alias="_rev")
+    vid: str | None = Field(default=None, alias="_vid")
+    description: UacDescription = Field(default_factory=UacDescription, alias="desc")
+
+
+class UacApiResource(UacApiBaseModel):
+    """Domain memberships of one resource: a ``localDomainMemberships`` item.
+
+    ``id`` is ``<resource type>:<resource id>``, e.g. ``device:device1`` or ``profile:<uuid>``.
+    A resource without memberships has no item at all; the server rejects an empty ``domains``.
+    """
+
+    id: str = Field(alias="_id")
+    revision: str = Field(alias="_rev")
+    vid: str | None = Field(default=None, alias="_vid")
+    domains: list[str] = Field(default_factory=list)
+
+
 class UacApiLdapServer(UacApiBaseModel):
     id: str = Field(alias="_id")
     vid: str | None = Field(default=None, alias="_vid")
@@ -54,6 +74,12 @@ class UacApiPasswordPolicy(UacApiBaseModel):
     special_char: bool = Field(default=False, alias="specialChar")
 
 
+class UacApiDomainWrite(UacApiBaseModel):
+    id: str | None = Field(default=None, alias="_id")
+    revision: str | None = Field(default=None, alias="_rev")
+    description: UacDescription = Field(alias="desc")
+
+
 class UacApiRoleWrite(UacApiBaseModel):
     id: str | None = Field(default=None, alias="_id")
     revision: str | None = Field(default=None, alias="_rev")
@@ -73,10 +99,13 @@ class UacApiPermissionTemplateWrite(UacApiBaseModel):
 
 
 __all__ = [
+    "UacApiDomain",
+    "UacApiDomainWrite",
     "UacApiLdapServer",
     "UacApiPasswordPolicy",
     "UacApiPermissionTemplate",
     "UacApiPermissionTemplateWrite",
+    "UacApiResource",
     "UacApiRole",
     "UacApiRoleWrite",
 ]

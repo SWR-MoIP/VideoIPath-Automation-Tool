@@ -14,8 +14,9 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 _STAGED_MISSING = object()
 
-# Editable UAC entity kinds (security domains are owned by the Security app, not by UAC).
-UacKind = Literal["user", "role", "permission_template"]
+# Editable UAC entity kinds: the "User and Access Control" settings of VideoIPath 2025 and later.
+# "resource" is the domain membership of one resource (device, profile, ...).
+UacKind = Literal["user", "role", "permission_template", "domain", "resource"]
 UacAction = Literal["add", "update", "remove"]
 
 

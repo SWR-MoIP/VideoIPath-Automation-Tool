@@ -37,10 +37,6 @@ def test_collection_getters_expose_every_uac_section(app: UacApp) -> None:
     assert app.find_role_by_name("Read Access") is app.get_role("role-read")
 
 
-def test_uac_app_does_not_manage_domains(app: UacApp) -> None:
-    assert not any("domain" in name for name in dir(app) if not name.startswith("_"))
-
-
 def test_update_user_returns_result_and_refreshes_view(app: UacApp, rest: FakeRest) -> None:
     user = app.get_user("user-a")
     assert user is not None

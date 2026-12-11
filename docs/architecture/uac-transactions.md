@@ -1,10 +1,39 @@
 # UAC transaction semantics
 
-`app.preferences.uac` manages users, roles and permission templates (System Preferences >
-User Access Control). Security domains belong to the Security app (`app.security.domains`);
-UAC only references them by id, for example as a user's home domain or in domain permissions.
+`app.preferences.uac` manages what the VideoIPath settings group "User and Access Control"
+holds: users, roles, permission templates, domains and resources (the domain memberships of
+devices, profiles, ...), plus read access to LDAP servers and the password policy. Verified
+against VideoIPath 2025.4.9.
 
 The UAC app is in **beta**: creating it emits a `UserWarning` and a log warning.
+
+### SecurityApp is deprecated on VideoIPath 2025 and later
+
+Up to VideoIPath 2024 the UI has a separate Security app for domains and resources; from 2025
+on, both are part of User and Access Control. The library follows the UI:
+
+- `app.preferences.uac` covers everything `app.security` does (see the mapping below).
+- On a 2025 or later server, creating `app.security` emits a `DeprecationWarning`. It keeps
+  working unchanged and stays available as long as VideoIPath 2024 is supported.
+- On a 2024 server there is no warning; use `app.security` there.
+
+| `app.security` (2024) | `app.preferences.uac` (2025+) |
+|---|---|
+| `domains.get_all_domains()`, `list_domain_names()` | `uac.domains`, `[d.name for d in uac.domains]` |
+| `domains.get_domain_by_id(id)`, `get_domain_by_name(name)` | `uac.get_domain(id)`, `uac.find_domain_by_name(name)` |
+| `domains.create_domain(name, description)`, `add_domain(domain)` | `uac.create_domain(name, description=...)` |
+| `domains.update_domain(domain)` | setters + `uac.update(domain)`, or `uac.update_domain(domain, ...)` |
+| `domains.remove_domain(domain)` | `uac.delete_domain(domain)` |
+| `resources.get_device_memberships(id)`, `get_profile_memberships(id)` | `uac.get_resource("device", id)`, `uac.get_resource("profile", id)` |
+| `resources.update_memberships(memberships)` | `resource.domains = [...]` + `uac.update(resource)`, or `uac.set_resource_domains(resource, [...])` |
+| `resources.add_domain_by_name_to_membership_object(...)`, `remove_...` | `resource.add_domains([...])`, `resource.remove_domains([...])` |
+| `resources.convert_domain_names_to_ids(names)`, `convert_domain_ids_to_names(ids)` | `uac.resolve_domain_ids(names)`, `uac.get_domain_names(ids)` |
+
+Differences: UAC writes go through the same conflict-checked commit as every other UAC change
+(below), so they raise `UacCommitConflictError` / `UacCommitError` instead of `ValueError`.
+Domain arguments accept ids, names or `UacDomain` objects; an ambiguous name raises
+`ValueError`. `create_domain()` does not refuse a name that already exists (the server allows
+it); check with `find_domain_by_name()` first if you need unique names.
 
 ## Editing objects
 
@@ -37,6 +66,26 @@ with uac.transaction() as transaction:
     transaction.commit()
 ```
 
+Domains and resources work the same way. A resource's `domains` are domain ids; the setter,
+`add_domains()` and `remove_domains()` also accept names or `UacDomain` objects:
+
+```python
+device = uac.get_resource("device", "device1")  # always a view, also without memberships
+device.add_domains(["site-a"])
+device.remove_domains(["Default"])
+uac.update(device)
+
+domain = uac.find_domain_by_name("site-a")
+assert domain is not None
+domain.description = "Devices at site A"
+uac.update(domain)
+```
+
+A resource without memberships has no item on the server (`domains == []`, `revision is None`).
+Giving it its first domain creates the membership; setting `[]` removes the membership,
+because VideoIPath rejects an empty domain set. `uac.resources` lists only resources that have
+memberships. Whether the device or profile itself exists is not checked, as in the UI.
+
 Keyword operations stage changes without touching the objects:
 
 ```python
@@ -44,6 +93,8 @@ with uac.transaction() as transaction:
     transaction.create_user("example-user", auth_method=UacAuthMethod.SSO, full_name="Example User")
     transaction.create_user("local-user", password="test-password")  # local users need a password
     transaction.update_role("role-id", description="Updated description")
+    transaction.create_domain("site-d", description="Devices at site D")
+    transaction.set_resource_domains(uac.get_resource("profile", "profile-id"), ["site-a"])
     transaction.commit()
 ```
 
@@ -52,8 +103,8 @@ pending (`UacPendingEditsError`). Commit them first, or pass `discard_pending=Tr
 
 ## Conflicts are checked before anything is written
 
-`commit()` first re-reads every staged user, role and permission template from the server and
-compares it with the state it was staged from. If any of them changed, the whole commit is
+`commit()` first re-reads every staged user, role, permission template, domain and resource
+from the server and compares it with the state it was staged from. If any of them changed, the whole commit is
 aborted with `UacCommitConflictError` and **nothing is written**, as in Inspect. Every
 conflicting entity is listed in `error.conflicts` with its changed fields.
 
@@ -77,7 +128,8 @@ concurrent changes (last writer wins).
 A user is read as a skeleton (scalar fields plus auth state and permissions) when the user list
 loads. Staging an update or removal reads the user's full record first, so the comparison at
 commit time always compares full records. Server-maintained fields (revision, auth state,
-UI preferences, derived permission info) are not compared.
+UI preferences, derived permission info) are not compared. For a resource that had no
+memberships when it was staged, a membership created since then is a conflict.
 
 ## Writes are not atomic: partial commits
 
@@ -85,11 +137,15 @@ VideoIPath has no transaction across UAC entities:
 
 - Users: `userman/addUser`, `updateUser` and `deleteUser` accept one user each, so every user
   operation is its own request. A failed user operation does not stop the following ones.
-- Roles and permission templates: all staged operations of one collection are sent as a single
-  strict REST PATCH (`/rest/v2/data/config/security/users/roles`,
-  `/rest/v2/data/config/security/users/permissionTemplates`).
+- Every other collection: all staged operations of one collection are sent as a single strict
+  REST PATCH (`/rest/v2/data/config/domainman/localDomainMemberships`,
+  `/rest/v2/data/config/security/users/permissionTemplates`,
+  `/rest/v2/data/config/security/users/roles`, `/rest/v2/data/config/domainman/domains`).
 
-Writes run in this order: users, permission templates, roles. A commit can therefore be
+Writes run in this order: users, resources, permission templates, roles, domains. Collections
+that reference roles or domains are written first, so a role or domain removed in the same
+commit is no longer referenced when it is removed. (New roles and domains get server-assigned
+ids, so nothing in the same commit can reference them.) A commit can therefore be
 **partially applied**, for example 99 of 100 changes. When at least one operation fails,
 `commit()` raises `UacCommitError`:
 
@@ -116,15 +172,16 @@ except UacCommitError as error:
 When every operation is applied, `commit()` returns a `UacCommitResult` and closes the
 transaction. An update the server reports as a no-op (`ignored`, nothing differed) counts as
 applied, with `changed=False` (see `result.unchanged`). `created_ids` holds the ids of new
-entities; role and permission-template ids are assigned by the server.
+entities; role, permission-template and domain ids are assigned by the server. For a resource,
+`action` is what was sent: `add` (first membership), `update` or `remove` (no domains left).
 
 After the writes the affected objects are re-read. If that re-read fails, the commit still
 succeeds; the errors are in `result.refresh_errors` and the section reloads on its next access.
 
 ## Convenience methods
 
-`create_user()`, `update_role()`, `delete_permission_template()` and the other keyword methods
-on `uac` stage one operation and commit it right away. They return the `UacCommitResult` and
+`create_user()`, `update_role()`, `create_domain()`, `set_resource_domains()` and the other
+keyword methods on `uac` stage one operation and commit it right away. They return the `UacCommitResult` and
 raise `UacCommitConflictError` or `UacCommitError` exactly like `transaction.commit()`.
 
 All UAC errors derive from `UacError`.

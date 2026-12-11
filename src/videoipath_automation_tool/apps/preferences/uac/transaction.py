@@ -1,13 +1,14 @@
 """Staged UAC unit of work: conflict-checked before writing, with visible partial results.
 
 Lifecycle (same as Inspect): stage changes (keyword methods or ``update(obj)`` for setter edits),
-then ``commit()``. Before anything is written, every staged user, role and permission template is
-re-read from the server; if any changed since it was staged, :class:`UacCommitConflictError` is
-raised and nothing is written. ``rebase()`` moves the staged changes onto the current state.
+then ``commit()``. Before anything is written, every staged user, role, permission template, domain
+and resource is re-read from the server; if any changed since it was staged,
+:class:`UacCommitConflictError` is raised and nothing is written. ``rebase()`` moves the staged
+changes onto the current state.
 
 Unlike Inspect's single ``updateTopology`` call, UAC writes cannot be atomic: each user action is
-its own request, and roles and permission templates are one PATCH per collection. A commit can
-therefore be partially applied. It then raises :class:`UacCommitError`, whose ``result`` lists
+its own request, and every other collection (resources, permission templates, roles, domains) is
+one PATCH. A commit can therefore be partially applied. It then raises :class:`UacCommitError`, whose ``result`` lists
 every applied and failed operation. Failed operations stay staged, so ``rebase()`` + ``commit()``
 retries exactly those.
 """
@@ -32,8 +33,11 @@ from videoipath_automation_tool.apps.preferences.uac.errors import (
 )
 from videoipath_automation_tool.apps.preferences.uac.model import (
     UacAction,
+    UacApiDomain,
+    UacApiDomainWrite,
     UacApiPermissionTemplate,
     UacApiPermissionTemplateWrite,
+    UacApiResource,
     UacApiRole,
     UacApiRoleWrite,
     UacApiUser,
@@ -54,10 +58,16 @@ from videoipath_automation_tool.utils.cross_app_utils import field_diffs, format
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
-    from videoipath_automation_tool.apps.preferences.uac.domain import UacPermissionTemplate, UacRole, UacUser
+    from videoipath_automation_tool.apps.preferences.uac.domain import (
+        UacDomain,
+        UacPermissionTemplate,
+        UacResource,
+        UacRole,
+        UacUser,
+    )
     from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSection, UacSnapshot
 
-    Editable = UacUser | UacRole | UacPermissionTemplate
+    Editable = UacUser | UacRole | UacPermissionTemplate | UacDomain | UacResource
 else:
     Editable = Any
 
@@ -67,7 +77,8 @@ class UacOperationResult(FrozenModel):
 
     ``applied`` operations were accepted by the server. ``changed`` is ``False`` for an applied
     update the server ignored because nothing differed. Failed operations carry ``message`` and
-    the original ``error``.
+    the original ``error``. For resources, ``action`` is what was sent: ``add`` creates the
+    membership, ``remove`` deletes it (no domains left), ``update`` changes it.
     """
 
     kind: UacKind
@@ -214,7 +225,7 @@ class UacTransaction:
     # --- Staging: domain objects ---
 
     def update(self, obj: Editable | Sequence[Editable]) -> UacTransaction:
-        """Flush pending setter edits of users, roles or permission templates into this transaction.
+        """Flush pending setter edits of users, roles, templates, domains or resources into this transaction.
 
         The edits move from the objects into the transaction. If a commit does not apply them,
         they are put back on the objects. Returns ``self`` for chaining.
@@ -237,7 +248,7 @@ class UacTransaction:
         for kind, entity_id, edits in pending:
             if kind == "user":
                 _validate_user_intents(edits)
-            self._stage(kind, "update", entity_id, baseline=self._record(kind, entity_id), intents=edits)
+            self._stage_update(kind, entity_id, edits)
             self._operations[(kind, entity_id)].snapshot_backed = True
         for kind, entity_id, _ in pending:
             self._snapshot.clear_staged(kind=kind, entity_id=entity_id)
@@ -321,8 +332,7 @@ class UacTransaction:
         if not intents:
             raise ValueError("At least one user field must be supplied.")
         _validate_user_intents(intents)
-        user_id = self._resolve_user_id(user)
-        self._stage("user", "update", user_id, baseline=self._record("user", user_id), intents=intents)
+        self._stage_update("user", self._resolve_user_id(user), intents)
         return self
 
     def delete_user(self, user: UacUser | str) -> UacTransaction:
@@ -361,8 +371,7 @@ class UacTransaction:
         intents = {key: value for key, value in fields.items() if value is not None}
         if not intents:
             raise ValueError("At least one role field must be supplied.")
-        role_id = self._resolve_role_id(role)
-        self._stage("role", "update", role_id, baseline=self._record("role", role_id), intents=intents)
+        self._stage_update("role", self._resolve_role_id(role), intents)
         return self
 
     def delete_role(self, role: UacRole | str) -> UacTransaction:
@@ -398,15 +407,51 @@ class UacTransaction:
         intents = {key: value for key, value in fields.items() if value is not None}
         if not intents:
             raise ValueError("At least one permission-template field must be supplied.")
-        template_id = self._resolve_template_id(template)
-        baseline = self._record("permission_template", template_id)
-        self._stage("permission_template", "update", template_id, baseline=baseline, intents=intents)
+        self._stage_update("permission_template", self._resolve_template_id(template), intents)
         return self
 
     def delete_permission_template(self, template: UacPermissionTemplate | str) -> UacTransaction:
         template_id = self._resolve_template_id(template)
         baseline = self._record("permission_template", template_id)
         self._stage("permission_template", "remove", template_id, baseline=baseline)
+        return self
+
+    # --- Staging: domains ---
+
+    def create_domain(self, name: str, *, description: str = "") -> UacTransaction:
+        """Stage a new domain; the server assigns its id (``created_ids`` of the commit result)."""
+        payload = UacApiDomainWrite(desc=UacDescription(label=name, desc=description))
+        self._stage("domain", "add", name, payload=payload)
+        return self
+
+    def update_domain(
+        self,
+        domain: UacDomain | str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> UacTransaction:
+        fields = {"name": name, "description": description}
+        intents = {key: value for key, value in fields.items() if value is not None}
+        if not intents:
+            raise ValueError("At least one domain field must be supplied.")
+        self._stage_update("domain", self._resolve_domain_id(domain), intents)
+        return self
+
+    def delete_domain(self, domain: UacDomain | str) -> UacTransaction:
+        domain_id = self._resolve_domain_id(domain)
+        self._stage("domain", "remove", domain_id, baseline=self._record("domain", domain_id))
+        return self
+
+    # --- Staging: resources (domain memberships) ---
+
+    def set_resource_domains(self, resource: UacResource, domains: Sequence[UacDomain | str]) -> UacTransaction:
+        """Stage the domains of a resource (ids, names or domain objects); ``[]`` removes all."""
+        if isinstance(domains, str):
+            raise TypeError("domains must be a sequence of domains, not a single string.")
+        if resource.snapshot is not self._snapshot:
+            raise ValueError(f"UAC resource '{resource.id}' belongs to a different app instance.")
+        self._stage_update("resource", resource.id, {"domains": self._snapshot.resolve_domain_ids(domains)})
         return self
 
     # --- Commit lifecycle ---
@@ -437,9 +482,13 @@ class UacTransaction:
             raise
 
         results = self._write_users(current)
-        # Templates before roles: a template may reference a role removed in the same commit.
+        # Referencing collections first, so references to a role or domain removed in this commit
+        # are gone before it is: templates reference roles; users, resources and templates domains.
+        # (Created roles and domains get server-assigned ids, so nothing here can reference them.)
+        results += self._write_collection("resource", current)
         results += self._write_collection("permission_template", current)
         results += self._write_collection("role", current)
+        results += self._write_collection("domain", current)
 
         result = UacCommitResult(operations=results, refresh_errors=self._refresh_snapshot(results))
         self._settle(result)
@@ -462,14 +511,17 @@ class UacTransaction:
         missing = [
             (operation.kind, operation.entity_id)
             for operation in self._operations.values()
-            if operation.action != "add" and (operation.kind, operation.entity_id) not in current
+            if operation.action != "add"
+            and operation.kind != "resource"  # a resource without memberships has no item
+            and (operation.kind, operation.entity_id) not in current
         ]
         if missing:
             kind, entity_id = missing[0]
             raise UacEntityNotFoundError(entity_id, kind)
         for key, operation in self._operations.items():
             if operation.action != "add":
-                operation.baseline = current[key]
+                operation.baseline = current.get(key)
+                operation.expect_absent = operation.baseline is None
         return self
 
     def discard(self) -> None:
@@ -485,6 +537,11 @@ class UacTransaction:
         if self._discarded:
             raise RuntimeError("This transaction was discarded; open a new one.")
 
+    def _stage_update(self, kind: UacKind, entity_id: str, intents: dict[str, Any]) -> None:
+        baseline = self._record(kind, entity_id)
+        # Only a resource can lack a record: it has no memberships yet, and must not get any concurrently.
+        self._stage(kind, "update", entity_id, baseline=baseline, intents=intents, expect_absent=baseline is None)
+
     def _stage(
         self,
         kind: UacKind,
@@ -494,6 +551,7 @@ class UacTransaction:
         baseline: BaseModel | None = None,
         payload: BaseModel | None = None,
         intents: dict[str, Any] | None = None,
+        expect_absent: bool = False,
     ) -> None:
         self._ensure_open()
         key = (kind, entity_id)
@@ -510,17 +568,25 @@ class UacTransaction:
             baseline=baseline,
             payload=payload,
             intents=dict(intents or {}),
+            expect_absent=expect_absent,
         )
 
-    def _record(self, kind: UacKind, entity_id: str) -> BaseModel:
-        """Current snapshot record of an entity, used as its conflict baseline."""
+    def _record(self, kind: UacKind, entity_id: str) -> BaseModel | None:
+        """Current snapshot record of an entity, used as its conflict baseline.
+
+        ``None`` only for a resource without memberships.
+        """
         if kind == "user":
             # Same shape as the full record read at commit time (the snapshot may hold a skeleton).
             self._snapshot.ensure_user_details([entity_id])
             return self._snapshot.get_user_record(entity_id)
         if kind == "role":
             return self._snapshot.get_role_record(entity_id)
-        return self._snapshot.get_permission_template_record(entity_id)
+        if kind == "permission_template":
+            return self._snapshot.get_permission_template_record(entity_id)
+        if kind == "domain":
+            return self._snapshot.get_domain_record(entity_id)
+        return self._snapshot.get_resource_record(entity_id)
 
     def _resolve_user_id(self, user: UacUser | str) -> str:
         if not isinstance(user, str):
@@ -548,12 +614,16 @@ class UacTransaction:
             raise UacEntityNotFoundError(template, "permission_template")
         return resolved.id
 
+    def _resolve_domain_id(self, domain: UacDomain | str) -> str:
+        (domain_id,) = self._snapshot.resolve_domain_ids([domain])
+        return domain_id
+
     # --- Internal: conflict check ---
 
     def _fetch_current(self) -> dict[tuple[UacKind, str], BaseModel]:
         """Batched re-read of every staged existing entity; also refreshes the snapshot's copies."""
         current: dict[tuple[UacKind, str], BaseModel] = {}
-        for kind in ("user", "role", "permission_template"):
+        for kind in _KIND_SECTIONS:
             entity_ids = [
                 operation.entity_id
                 for operation in self._operations.values()
@@ -562,23 +632,33 @@ class UacTransaction:
             if not entity_ids:
                 continue
             records = self._read(kind, entity_ids)
-            self._snapshot.store_records(kind, records)
+            self._snapshot.store_records(kind, records, read_ids=entity_ids)
             current.update({(kind, record.id): record for record in records})
         return current
 
-    def _read(self, kind: UacKind, entity_ids: list[str]) -> list[UacApiUser | UacApiRole | UacApiPermissionTemplate]:
+    def _read(self, kind: UacKind, entity_ids: list[str]) -> list[BaseModel]:
         if kind == "user":
             return list(self._api.get_users(detail=True, user_ids=entity_ids))
         if kind == "role":
             return list(self._api.get_roles(entity_ids=entity_ids))
-        return list(self._api.get_permission_templates(entity_ids=entity_ids))
+        if kind == "permission_template":
+            return list(self._api.get_permission_templates(entity_ids=entity_ids))
+        if kind == "domain":
+            return list(self._api.get_domains(entity_ids=entity_ids))
+        return list(self._api.get_resources(entity_ids=entity_ids))
 
     def _check_conflicts(self, current: dict[tuple[UacKind, str], BaseModel]) -> None:
         conflicts: list[UacConflict] = []
         for key, operation in self._operations.items():
-            if operation.action == "add" or operation.baseline is None:
+            if operation.action == "add":
                 continue
             record = current.get(key)
+            if operation.expect_absent:
+                if record is not None:
+                    conflicts.append(UacConflict(operation.entity_id, operation.kind, {"__exists__": (False, True)}))
+                continue
+            if operation.baseline is None:
+                continue
             if record is None:
                 conflicts.append(UacConflict(operation.entity_id, operation.kind, {"__exists__": (True, False)}))
                 continue
@@ -620,23 +700,39 @@ class UacTransaction:
         batch: list[tuple[_StagedOperation, Action]] = []
         for operation in [operation for operation in self._operations.values() if operation.kind == kind]:
             try:
-                record = None if operation.action == "add" else _current_of(operation, current)
-                batch.append((operation, _to_patch_action(operation, record)))
+                if kind == "resource":
+                    action = _resource_action(operation, current.get((kind, operation.entity_id)))
+                    if action is None:
+                        # No memberships wanted and none exist: nothing to send.
+                        results.append(_applied(operation, changed=False))
+                        continue
+                else:
+                    record = None if operation.action == "add" else _current_of(operation, current)
+                    action = _to_patch_action(operation, record)
+                batch.append((operation, action))
             except _OPERATION_ERRORS as error:
                 results.append(_failed(operation, error))
         if not batch:
             return results
 
         request = RequestV2Patch(actions=[action for _, action in batch])
-        single_id = batch[0][0].entity_id if len(batch) == 1 and batch[0][0].action != "add" else None
+        # A one-action batch attributes server errors to its entity (a resource key is known even for add).
+        known_id = batch[0][1].action != "add" or kind == "resource"
+        single_id = batch[0][0].entity_id if len(batch) == 1 and known_id else None
         try:
-            if kind == "role":
-                response = self._api.apply_role_actions(request, entity_id=single_id)
-            else:
-                response = self._api.apply_permission_template_actions(request, entity_id=single_id)
+            response = self._apply(kind, request, single_id)
         except _OPERATION_ERRORS as error:
-            return results + [_failed(operation, error) for operation, _ in batch]
+            return results + [_failed(operation, error, action=action.action) for operation, action in batch]
         return results + _patch_results(batch, response)
+
+    def _apply(self, kind: UacKind, request: RequestV2Patch, entity_id: str | None) -> ResponseV2Patch:
+        if kind == "role":
+            return self._api.apply_role_actions(request, entity_id=entity_id)
+        if kind == "permission_template":
+            return self._api.apply_permission_template_actions(request, entity_id=entity_id)
+        if kind == "domain":
+            return self._api.apply_domain_actions(request, entity_id=entity_id)
+        return self._api.apply_resource_actions(request, entity_id=entity_id)
 
     # --- Internal: after the writes ---
 
@@ -681,6 +777,8 @@ class _StagedOperation(InternalModel):
     payload: BaseModel | None = None
     intents: dict[str, Any] = Field(default_factory=dict)
     snapshot_backed: bool = False
+    # Resource without memberships at staging time: a membership created since is a conflict.
+    expect_absent: bool = False
 
 
 # --- Internal: helpers ---
@@ -689,6 +787,8 @@ _KIND_SECTIONS: dict[UacKind, UacSection] = {
     "user": "users",
     "role": "roles",
     "permission_template": "permission_templates",
+    "domain": "domains",
+    "resource": "resources",
 }
 
 # Server-maintained or per-user UI state that changes without an administrator edit (login state,
@@ -708,7 +808,13 @@ def _as_objects(obj: Editable | Sequence[Editable]) -> list[Editable]:
 
 
 def _kind_of(obj: Any) -> UacKind:
-    from videoipath_automation_tool.apps.preferences.uac.domain import UacPermissionTemplate, UacRole, UacUser
+    from videoipath_automation_tool.apps.preferences.uac.domain import (
+        UacDomain,
+        UacPermissionTemplate,
+        UacResource,
+        UacRole,
+        UacUser,
+    )
 
     if isinstance(obj, UacUser):
         return "user"
@@ -716,6 +822,10 @@ def _kind_of(obj: Any) -> UacKind:
         return "role"
     if isinstance(obj, UacPermissionTemplate):
         return "permission_template"
+    if isinstance(obj, UacDomain):
+        return "domain"
+    if isinstance(obj, UacResource):
+        return "resource"
     raise TypeError(f"Unsupported UAC update target: {type(obj)!r}")
 
 
@@ -735,29 +845,45 @@ def _current_of(operation: _StagedOperation, current: dict[tuple[UacKind, str], 
 
 
 def _to_patch_action(operation: _StagedOperation, current: BaseModel | None) -> Action:
-    """PATCH action for a role or template; updates merge the staged fields onto ``current``."""
+    """PATCH action for a role, template or domain; updates merge the staged fields onto ``current``."""
     if current is None:
-        expected = UacApiRoleWrite if operation.kind == "role" else UacApiPermissionTemplateWrite
-        payload = _as_model(operation.payload, expected)
+        payload = _as_model(operation.payload, _WRITE_MODELS[operation.kind])
         return Action(_action="add", **payload.model_dump(mode="json", by_alias=True, exclude_none=True))
 
-    record = _as_model(current, UacApiRole if operation.kind == "role" else UacApiPermissionTemplate)
+    record = _as_model(current, _RECORD_MODELS[operation.kind])
     if operation.action == "remove":
         return Action(_action="remove", _id=record.id, _rev=record.revision)
 
+    payload: BaseModel
     if isinstance(record, UacApiRole):
         payload = UacApiRoleWrite(
             desc=_merged_description(operation, record.description),
             permissions=operation.intents.get("permissions", record.permissions),
             type=operation.intents.get("type", record.type),
         )
-    else:
+    elif isinstance(record, UacApiPermissionTemplate):
         payload = UacApiPermissionTemplateWrite(
             desc=_merged_description(operation, record.description),
             domainPermissions=operation.intents.get("domainPermissions", record.domain_permissions),
         )
+    else:
+        payload = UacApiDomainWrite(desc=_merged_description(operation, _as_model(record, UacApiDomain).description))
     values = payload.model_dump(mode="json", by_alias=True, exclude_none=True)
     return Action(_action="update", **{**values, "_id": record.id, "_rev": record.revision})
+
+
+def _resource_action(operation: _StagedOperation, current: BaseModel | None) -> Action | None:
+    """Membership action that gives the resource the staged domains (``None``: nothing to send).
+
+    The server rejects an empty domain set, so "no domains" removes the membership item.
+    """
+    domains = list(operation.intents.get("domains", []))
+    if current is None:
+        return Action(_action="add", _id=operation.entity_id, domains=domains) if domains else None
+    record = _as_model(current, UacApiResource)
+    if not domains:
+        return Action(_action="remove", _id=record.id, _rev=record.revision)
+    return Action(_action="update", _id=record.id, _rev=record.revision, domains=domains)
 
 
 def _merged_description(operation: _StagedOperation, description: UacDescription) -> UacDescription:
@@ -772,23 +898,38 @@ def _patch_results(batch: list[tuple[_StagedOperation, Action]], response: Respo
         int(item.actionRef.get("idx", -1)): item for item in response.result.items if isinstance(item.actionRef, dict)
     }
     results: list[UacOperationResult] = []
-    for index, (operation, _) in enumerate(batch):
+    for index, (operation, action) in enumerate(batch):
         item = by_index.get(index)
         if item is None:
             error = UacRequestError(f"The server returned no result for {operation.kind} '{operation.entity_id}'.")
-            results.append(_failed(operation, error))
+            results.append(_failed(operation, error, action=action.action))
         elif item.res in _CHANGED_RESULTS:
-            results.append(_applied(operation, revision=item.rev, entity_id=item.id, changed=True))
+            results.append(
+                _applied(operation, revision=item.rev, entity_id=item.id, changed=True, action=action.action)
+            )
         elif item.res.startswith("ignored"):
             # The server accepted the action but nothing differed (as SecurityAPI treats it).
-            results.append(_applied(operation, revision=item.rev, entity_id=item.id, changed=False))
+            results.append(
+                _applied(operation, revision=item.rev, entity_id=item.id, changed=False, action=action.action)
+            )
         else:
             message = item.msg or f"The server answered '{item.res}' for {operation.kind} '{operation.entity_id}'."
-            results.append(_failed(operation, UacRequestError(message)))
+            results.append(_failed(operation, UacRequestError(message), action=action.action))
     return results
 
 
 _CHANGED_RESULTS = {"added", "updated", "removed"}
+
+_WRITE_MODELS: dict[UacKind, type[BaseModel]] = {
+    "role": UacApiRoleWrite,
+    "permission_template": UacApiPermissionTemplateWrite,
+    "domain": UacApiDomainWrite,
+}
+_RECORD_MODELS: dict[UacKind, type[BaseModel]] = {
+    "role": UacApiRole,
+    "permission_template": UacApiPermissionTemplate,
+    "domain": UacApiDomain,
+}
 
 
 def _applied(
@@ -797,10 +938,11 @@ def _applied(
     revision: str | None = None,
     entity_id: str | None = None,
     changed: bool = True,
+    action: UacAction | None = None,
 ) -> UacOperationResult:
     return UacOperationResult(
         kind=operation.kind,
-        action=operation.action,
+        action=action or operation.action,
         entity_id=entity_id or operation.entity_id,
         applied=True,
         changed=changed,
@@ -808,10 +950,10 @@ def _applied(
     )
 
 
-def _failed(operation: _StagedOperation, error: Exception) -> UacOperationResult:
+def _failed(operation: _StagedOperation, error: Exception, *, action: UacAction | None = None) -> UacOperationResult:
     return UacOperationResult(
         kind=operation.kind,
-        action=operation.action,
+        action=action or operation.action,
         entity_id=operation.entity_id,
         applied=False,
         message=str(error),

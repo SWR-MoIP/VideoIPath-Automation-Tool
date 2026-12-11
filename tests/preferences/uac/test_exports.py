@@ -37,5 +37,6 @@ def test_error_hierarchy() -> None:
         assert issubclass(getattr(uac, name), uac.UacError), name
 
 
-def test_no_domain_types_are_exported() -> None:
-    assert not [name for name in uac.__all__ if "Domain" in name and name != "UacDomainPermissions"]
+def test_domain_and_resource_types_are_exported() -> None:
+    for name in ("UacApiDomain", "UacApiDomainWrite", "UacApiResource", "UacDomain", "UacResource"):
+        assert name in uac.__all__, name

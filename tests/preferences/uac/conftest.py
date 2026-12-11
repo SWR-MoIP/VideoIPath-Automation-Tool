@@ -24,7 +24,8 @@ class FakeRest:
 
     Serves the fixture payloads the way VideoIPath does: the user skeleton projection only carries
     scalar fields plus ``authState`` / ``permissions``, ``where _id=…`` filters select items, user
-    actions and PATCH actions check revisions. Failures can be injected per test.
+    actions and PATCH actions check revisions, domains get server-assigned ids, and an empty
+    resource membership is rejected. Failures can be injected per test.
     """
 
     def __init__(self, payloads: dict[str, Any]) -> None:
@@ -98,7 +99,7 @@ class FakeRest:
         if self.fail_patch is not None:
             raise self.fail_patch
 
-        section = "roles" if path.endswith("/roles") else "permissionTemplates"
+        section = _PATCH_SECTIONS[path.rsplit("/", 1)[-1]]
         records = self._items(section)
         items = []
         for index, action in enumerate(body.actions):
@@ -106,9 +107,14 @@ class FakeRest:
             kind = values.pop("_action")
             item_id, revision, res, msg = values.get("_id", ""), "", "", ""
             record = next((entry for entry in records if entry["_id"] == item_id), None)
+            if section == "resources" and kind != "remove" and not values.get("domains"):
+                # VideoIPath rejects the whole request (verified 2025.4.9).
+                raise _http_error(path, "Cannot update to empty domain set. Remove the key instead.")
             if kind == "add":
-                item_id, revision, res = f"{section}-new-{index}", self._next_revision(), "added"
-                records.append({"_id": item_id, "_rev": revision, **values})
+                item_id = item_id if section == "resources" else _NEW_IDS[section].format(index=index)
+                revision, res = self._next_revision(), "added"
+                records[:] = [entry for entry in records if entry["_id"] != item_id]
+                records.append({**values, "_id": item_id, "_rev": revision})
             elif record is None:
                 res, msg = "failed", f"Entry '{item_id}' doesn't exist"
             elif values.get("_rev") != record["_rev"]:
@@ -133,6 +139,16 @@ class FakeRest:
 
     def role(self, role_id: str) -> dict[str, Any]:
         return next(item for item in self._items("roles") if item["_id"] == role_id)
+
+    def domain(self, domain_id: str) -> dict[str, Any]:
+        return next(item for item in self._items("domains") if item["_id"] == domain_id)
+
+    def resource(self, key: str) -> dict[str, Any] | None:
+        return next((item for item in self._items("resources") if item["_id"] == key), None)
+
+    def add_resource(self, key: str, domains: list[str]) -> None:
+        """Simulate another client creating a membership."""
+        self._items("resources").append({"_id": key, "_rev": self._next_revision(), "_vid": key, "domains": domains})
 
     def bump(self, record: dict[str, Any], **changes: Any) -> None:
         """Simulate a concurrent edit by another client."""
@@ -176,6 +192,19 @@ _KEYS = {
     "roles": ("config", "security", "users", "roles"),
     "permissionTemplates": ("config", "security", "users", "permissionTemplates"),
     "ldapServers": ("config", "userman", "ldapservers"),
+    "domains": ("config", "domainman", "domains"),
+    "resources": ("config", "domainman", "localDomainMemberships"),
+}
+_PATCH_SECTIONS = {
+    "roles": "roles",
+    "permissionTemplates": "permissionTemplates",
+    "domains": "domains",
+    "localDomainMemberships": "resources",
+}
+_NEW_IDS = {
+    "roles": "roles-new-{index}",
+    "permissionTemplates": "permissionTemplates-new-{index}",
+    "domains": "grp:new-{index}",
 }
 _SKELETON_OBJECTS = {"authState", "permissions"}
 
@@ -186,6 +215,8 @@ def _section(path: str) -> tuple[str, tuple[str, ...]]:
         ("roles", "/users/roles/"),
         ("permissionTemplates", "/users/permissionTemplates/"),
         ("ldapServers", "/userman/ldapservers/"),
+        ("domains", "/domainman/domains/"),
+        ("resources", "/domainman/localDomainMemberships/"),
     ):
         if fragment in path:
             return section, _KEYS[section]

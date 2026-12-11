@@ -169,7 +169,3 @@ def test_read_only_sections_parse_without_exposing_ldap_password(snapshot: UacSn
     assert server.host == "ldap.example"
     assert "password" not in repr(server)
     assert snapshot.password_policy.min_length == 12
-
-
-def test_snapshot_has_no_domain_section(snapshot: UacSnapshot) -> None:
-    assert not any("domain" in name for name in dir(snapshot) if not name.startswith("_"))

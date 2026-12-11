@@ -1,8 +1,8 @@
-"""Focused UAC (System Preferences > User Access Control) suite: reads, writes, conflicts, partial commits.
+"""Focused UAC (Settings > User and Access Control) suite: reads, writes, conflicts, partial commits.
 
 Every entity this suite creates has a unique ``E2E-`` name and is removed by the test itself; the
-session-start sweep removes leftovers of an aborted run. Existing users, roles and templates are
-only read, never changed.
+session-start sweep removes leftovers of an aborted run. Existing users, roles, templates and
+domains are only read, never changed; memberships are only set on ``topology_builder`` devices.
 
 Run with::
 
@@ -23,8 +23,9 @@ from videoipath_automation_tool.apps.preferences.uac import (
     UacTemplatePermissions,
 )
 from videoipath_automation_tool.apps.videoipath_app import VideoIPathApp
+from videoipath_automation_tool.connector.models.request_rest_v2 import Action, RequestV2Patch
 
-from ..helpers import unique_name
+from ..helpers import TopologyBuilder, unique_name
 
 pytestmark = pytest.mark.e2e
 
@@ -38,6 +39,8 @@ def test_reads_every_section(app: VideoIPathApp) -> None:
     assert isinstance(uac.roles, list)
     assert isinstance(uac.permission_templates, list)
     assert isinstance(uac.ldap_servers, list)
+    assert uac.find_domain_by_name("Default") is uac.get_domain("grp:default")
+    assert all(resource.domains for resource in uac.resources)
     assert uac.password_policy.min_length >= 0
 
     user = uac.users[0]
@@ -117,3 +120,70 @@ def test_partial_commit_reports_applied_and_failed_operations(app: VideoIPathApp
         created = uac.find_role_by_name(role_name)
         if created is not None:
             uac.delete_role(created, check_conflicts=False)
+
+
+def test_domain_and_resource_round_trip(app: VideoIPathApp, topology_builder: TopologyBuilder) -> None:
+    """What SecurityApp does on 2024, through UAC: create a domain, assign it, unassign + delete it."""
+    (device_id,) = topology_builder.add_devices([("UAC-A", 2)])
+    uac = app.preferences.uac
+    domain_name = unique_name("domain")
+
+    domain_id = uac.create_domain(domain_name, description="E2E domain").created_ids[0]
+    assert domain_id.startswith("grp:")
+
+    uac.refresh("resources", discard_pending=True)  # the snapshot predates the new device
+    resource = uac.get_resource("device", device_id)
+    assert resource.domains == ["grp:default"]  # VideoIPath puts a new device into the Default domain
+    cleared = uac.set_resource_domains(resource, [])
+    assert [operation.action for operation in cleared.operations] == ["remove"]
+    assert resource.domains == [] and resource.revision is None
+
+    first = uac.set_resource_domains(resource, [domain_name])
+    assert [operation.action for operation in first.operations] == ["add"]
+
+    resource.add_domains(["Default"])
+    assert uac.update(resource).operations[0].action == "update"
+    uac.refresh("resources")
+    resource = uac.get_resource("device", device_id)
+    assert resource.domain_names == [domain_name, "Default"]
+    assert resource in uac.resources
+
+    # One commit: the membership is written before the domain it references is removed.
+    with uac.transaction() as transaction:
+        transaction.set_resource_domains(resource, [])
+        transaction.delete_domain(domain_id)
+        result = transaction.commit()
+
+    assert [(operation.kind, operation.action) for operation in result.operations] == [
+        ("resource", "remove"),
+        ("domain", "remove"),
+    ]
+    uac.refresh(discard_pending=True)
+    assert uac.get_resource("device", device_id).domains == []
+    assert uac.get_domain(domain_id) is None
+
+
+def test_resource_membership_created_elsewhere_is_a_conflict(
+    app: VideoIPathApp, topology_builder: TopologyBuilder
+) -> None:
+    (device_id,) = topology_builder.add_devices([("UAC-B", 2)])
+    uac = app.preferences.uac
+    uac.refresh(discard_pending=True)
+    resource = uac.get_resource("device", device_id)
+    uac.set_resource_domains(resource, [])  # a new device starts in the Default domain
+    resource.domains = ["Default"]
+
+    # Another client assigns a domain first (raw API, bypassing this snapshot).
+    request = RequestV2Patch(actions=[Action(_action="add", _id=resource.id, domains=["grp:default"])])
+    app._videoipath_connector.rest.patch("/rest/v2/data/config/domainman/localDomainMemberships", request)
+
+    with pytest.raises(UacCommitConflictError) as raised:
+        uac.update(resource)
+    assert raised.value.conflicts[0].field_diffs == {"__exists__": (False, True)}
+
+    assert resource.domains == ["grp:default"]  # the edit stays staged
+    with uac.transaction() as transaction:
+        transaction.set_resource_domains(resource, [])
+        transaction.commit(check_conflicts=False)
+    uac.refresh("resources", discard_pending=True)
+    assert uac.get_resource("device", device_id).revision is None

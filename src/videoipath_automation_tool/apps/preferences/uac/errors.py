@@ -20,7 +20,7 @@ class UacError(Exception):
 
 
 class UacEntityNotFoundError(UacError):
-    """A user, role, or permission template referenced by a read or write does not exist on the server."""
+    """A UAC entity (user, role, permission template, domain, ...) referenced by a read or write does not exist."""
 
     def __init__(self, entity_id: str, kind: str) -> None:
         self.entity_id = entity_id

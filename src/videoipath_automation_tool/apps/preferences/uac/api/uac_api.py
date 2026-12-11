@@ -16,9 +16,11 @@ from videoipath_automation_tool.apps.preferences.uac.errors import (
     UacRequestError,
 )
 from videoipath_automation_tool.apps.preferences.uac.model import (
+    UacApiDomain,
     UacApiLdapServer,
     UacApiPasswordPolicy,
     UacApiPermissionTemplate,
+    UacApiResource,
     UacApiRole,
     UacApiUser,
     UacApiUserMutation,
@@ -73,6 +75,24 @@ class UacAPI:
             items = self._items(f"{_TEMPLATES}/**", _TEMPLATES_KEYS)
         return [UacApiPermissionTemplate.model_validate(item) for item in items]
 
+    def get_domains(self, *, entity_ids: Sequence[str] | None = None) -> list[UacApiDomain]:
+        if entity_ids is not None:
+            items = self._scoped_items(_DOMAINS, entity_ids, _DOMAINS_KEYS)
+        else:
+            items = self._items(f"{_DOMAINS}/**", _DOMAINS_KEYS)
+        return [UacApiDomain.model_validate(item) for item in items]
+
+    def get_resources(self, *, entity_ids: Sequence[str] | None = None) -> list[UacApiResource]:
+        """Read resource domain memberships; ``entity_ids`` are ``<type>:<id>`` keys.
+
+        Resources without memberships have no item, so they are absent from the result.
+        """
+        if entity_ids is not None:
+            items = self._scoped_items(_RESOURCES, entity_ids, _RESOURCES_KEYS)
+        else:
+            items = self._items(f"{_RESOURCES}/**", _RESOURCES_KEYS)
+        return [UacApiResource.model_validate(item) for item in items]
+
     def get_ldap_servers(self) -> list[UacApiLdapServer]:
         items = self._items(_LDAP_PATH, ("config", "userman", "ldapservers"))
         return [UacApiLdapServer.model_validate(item) for item in items]
@@ -109,6 +129,14 @@ class UacAPI:
     ) -> ResponseV2Patch:
         """Send permission-template actions as one strict PATCH (see :meth:`apply_role_actions`)."""
         return self._patch(_TEMPLATES, request, entity_id=entity_id, kind="permission_template")
+
+    def apply_domain_actions(self, request: RequestV2Patch, *, entity_id: str | None = None) -> ResponseV2Patch:
+        """Send domain actions as one strict PATCH (see :meth:`apply_role_actions`)."""
+        return self._patch(_DOMAINS, request, entity_id=entity_id, kind="domain")
+
+    def apply_resource_actions(self, request: RequestV2Patch, *, entity_id: str | None = None) -> ResponseV2Patch:
+        """Send resource-membership actions as one strict PATCH (see :meth:`apply_role_actions`)."""
+        return self._patch(_RESOURCES, request, entity_id=entity_id, kind="resource")
 
     # --- Internal ---
 
@@ -186,6 +214,10 @@ _ROLES = "/rest/v2/data/config/security/users/roles"
 _ROLES_KEYS = ("config", "security", "users", "roles")
 _TEMPLATES = "/rest/v2/data/config/security/users/permissionTemplates"
 _TEMPLATES_KEYS = ("config", "security", "users", "permissionTemplates")
+_DOMAINS = "/rest/v2/data/config/domainman/domains"
+_DOMAINS_KEYS = ("config", "domainman", "domains")
+_RESOURCES = "/rest/v2/data/config/domainman/localDomainMemberships"
+_RESOURCES_KEYS = ("config", "domainman", "localDomainMemberships")
 _LDAP_PATH = "/rest/v2/data/config/userman/ldapservers/**"
 _POLICY_PATH = "/rest/v2/data/status/userman/passwordPolicy/*"
 

@@ -61,10 +61,6 @@ def test_reads_other_uac_sections(api: UacAPI) -> None:
     assert api.get_password_policy().min_length == 12
 
 
-def test_uac_api_has_no_domain_management() -> None:
-    assert not any("domain" in name for name in dir(UacAPI) if not name.startswith("_"))
-
-
 def test_auth_method_rejects_unknown_value() -> None:
     with pytest.raises(ValidationError):
         UacApiUserWrite(authMethod="kerberos")

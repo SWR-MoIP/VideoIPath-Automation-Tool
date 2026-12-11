@@ -14,6 +14,7 @@ connect ports).
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any, Self
 from uuid import uuid4
@@ -310,10 +311,14 @@ def _sweep_profiles(app: VideoIPathApp) -> None:
 
 
 def _sweep_domains(app: VideoIPathApp) -> None:
+    # SecurityApp works on every supported version; on 2025+ it is deprecated in favour of UAC.
     try:
-        for domain in app.security.domains.get_all_domains():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            security = app.security
+        for domain in security.domains.get_all_domains():
             if (domain.name or "").startswith(E2E_PREFIX):
-                app.security.domains.remove_domain(domain)
+                security.domains.remove_domain(domain)
     except Exception:  # best-effort cleanup
         pass
 

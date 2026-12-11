@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -17,8 +17,10 @@ from videoipath_automation_tool.apps.preferences.uac.errors import (
     UacPendingEditsError,
 )
 from videoipath_automation_tool.apps.preferences.uac.model import (
+    UacApiDomain,
     UacApiLdapServer,
     UacApiPermissionTemplate,
+    UacApiResource,
     UacApiRole,
     UacApiUser,
     UacKind,
@@ -26,18 +28,24 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
 from videoipath_automation_tool.apps.preferences.uac.model.common import _STAGED_MISSING
 from videoipath_automation_tool.connector.errors import ApiError
 from videoipath_automation_tool.utils.cross_app_utils import format_repr
+from videoipath_automation_tool.validators.device_id_including_virtual import validate_device_id_including_virtual
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
     from videoipath_automation_tool.apps.preferences.uac.domain import (
+        UacDomain,
         UacLdapServer,
         UacPasswordPolicy,
         UacPermissionTemplate,
+        UacResource,
         UacRole,
         UacUser,
     )
 
-UacSection = Literal["users", "roles", "permission_templates", "ldap_servers", "password_policy"]
+UacSection = Literal[
+    "users", "roles", "permission_templates", "domains", "resources", "ldap_servers", "password_policy"
+]
+UacRecord = UacApiUser | UacApiRole | UacApiPermissionTemplate | UacApiDomain | UacApiResource
 
 
 class UacSnapshot:
@@ -60,11 +68,15 @@ class UacSnapshot:
         self._users: dict[str, UacApiUser] = {}
         self._roles: dict[str, UacApiRole] = {}
         self._permission_templates: dict[str, UacApiPermissionTemplate] = {}
+        self._domains: dict[str, UacApiDomain] = {}
+        self._resources: dict[str, UacApiResource] = {}
         self._ldap_servers: list[UacApiLdapServer] = []
         self._password_policy: UacPasswordPolicy | None = None
         self._user_cache: dict[str, UacUser] = {}
         self._role_cache: dict[str, UacRole] = {}
         self._template_cache: dict[str, UacPermissionTemplate] = {}
+        self._domain_cache: dict[str, UacDomain] = {}
+        self._resource_cache: dict[str, UacResource] = {}
         self._pending_edits: dict[tuple[str, str], dict[str, Any]] = {}
 
     @property
@@ -105,10 +117,14 @@ class UacSnapshot:
         entity_ids: dict[UacSection, set[str]] | None = None,
         removed_entity_ids: dict[UacSection, set[str]] | None = None,
     ) -> list[Exception]:
-        """Best-effort refresh after confirmed writes; failed sections self-heal lazily."""
+        """Best-effort refresh after confirmed writes; failed sections self-heal lazily.
+
+        Sections that were never loaded are skipped: their first access reads them in full. (A
+        scoped read would otherwise leave a section that holds only the written entities.)
+        """
         errors: list[Exception] = []
         for section in _SECTIONS:
-            if section not in sections:
+            if section not in sections or not self._loaded[section]:
                 continue
             try:
                 scoped_ids = (entity_ids or {}).get(section)
@@ -220,6 +236,84 @@ class UacSnapshot:
         )
         return self._wrap_template(template_id) if template_id is not None else None
 
+    # --- Domains ---
+
+    @property
+    def domains(self) -> list[UacDomain]:
+        return self.get_domains()
+
+    def get_domains(self) -> list[UacDomain]:
+        self._ensure_domains()
+        return [self._wrap_domain(domain_id) for domain_id in self._domains]
+
+    def get_domain(self, domain_id: str) -> UacDomain | None:
+        self._ensure_domains()
+        return self._wrap_domain(domain_id) if domain_id in self._domains else None
+
+    def get_domain_record(self, domain_id: str) -> UacApiDomain:
+        self._ensure_domains()
+        try:
+            return self._domains[domain_id]
+        except KeyError as error:
+            raise UacEntityNotFoundError(domain_id, "domain") from error
+
+    def find_domain_by_name(self, name: str) -> UacDomain | None:
+        self._ensure_domains()
+        domain_id = next((record.id for record in self._domains.values() if record.description.label == name), None)
+        return self._wrap_domain(domain_id) if domain_id is not None else None
+
+    def resolve_domain_ids(self, domains: Iterable[UacDomain | str]) -> list[str]:
+        """Domain ids for domain objects, ids or names (in order, without duplicates).
+
+        Raises:
+            UacEntityNotFoundError: a domain does not exist.
+            ValueError: a name matches several domains (VideoIPath does not enforce unique names).
+        """
+        self._ensure_domains()
+        ids: list[str] = []
+        for domain in domains:
+            if not isinstance(domain, str):
+                ids.append(self.get_domain_record(domain.id).id)
+            elif domain in self._domains:
+                ids.append(domain)
+            else:
+                matches = [record.id for record in self._domains.values() if record.description.label == domain]
+                if not matches:
+                    raise UacEntityNotFoundError(domain, "domain")
+                if len(matches) > 1:
+                    raise ValueError(f"UAC domain name '{domain}' is ambiguous; use one of the ids {matches}.")
+                ids.append(matches[0])
+        return list(dict.fromkeys(ids))
+
+    def get_domain_names(self, domain_ids: Iterable[str]) -> list[str]:
+        """Domain names for ``domain_ids``, in the same order."""
+        return [self.get_domain_record(domain_id).description.label for domain_id in domain_ids]
+
+    # --- Resources (domain memberships) ---
+
+    @property
+    def resources(self) -> list[UacResource]:
+        return self.get_resources()
+
+    def get_resources(self) -> list[UacResource]:
+        """Every resource that is a member of at least one domain."""
+        self._ensure_resources()
+        return [self._wrap_resource(key) for key in self._resources]
+
+    def get_resource(self, resource_type: str, resource_id: str) -> UacResource:
+        """The domain memberships of one resource, e.g. ``get_resource("device", "device1")``.
+
+        Always returns a view: a resource without memberships has ``domains == []``. Whether the
+        resource itself exists is not checked (as in the VideoIPath UI).
+        """
+        self._ensure_resources()
+        return self._wrap_resource(resource_key(resource_type, resource_id))
+
+    def get_resource_record(self, key: str) -> UacApiResource | None:
+        """The membership item of ``key`` (``<type>:<id>``), or ``None`` if it has no memberships."""
+        self._ensure_resources()
+        return self._resources.get(key)
+
     # --- Read-only configuration ---
 
     @property
@@ -248,6 +342,8 @@ class UacSnapshot:
             users=len(self._users),
             roles=len(self._roles),
             permission_templates=len(self._permission_templates),
+            domains=len(self._domains),
+            resources=len(self._resources),
             pending=len(self._pending_edits) or None,
         )
 
@@ -305,21 +401,27 @@ class UacSnapshot:
             if not edits:
                 del self._pending_edits[(kind, entity_id)]
 
-    def store_records(
-        self, kind: UacKind, records: Iterable[UacApiUser | UacApiRole | UacApiPermissionTemplate]
-    ) -> None:
-        """Cache records just read from the server (full records for users)."""
+    def store_records(self, kind: UacKind, records: Iterable[UacRecord], *, read_ids: Iterable[str] = ()) -> None:
+        """Cache records just read from the server (full records for users).
+
+        ``read_ids`` are the ids that read asked for: those without a record no longer exist on
+        the server (for resources: have no memberships any more) and are dropped.
+        """
         with self._lock:
+            if not self._loaded[_KIND_SECTION[kind]]:
+                return  # nothing cached yet; the first access reads the section in full
+            store = self._store(kind)
+            records = list(records)
             for record in records:
-                if isinstance(record, UacApiUser) and kind == "user":
-                    self._users[record.id] = record
-                    self._detailed_user_ids.add(record.id)
-                elif isinstance(record, UacApiRole) and kind == "role":
-                    self._roles[record.id] = record
-                elif isinstance(record, UacApiPermissionTemplate) and kind == "permission_template":
-                    self._permission_templates[record.id] = record
-                else:
+                if not isinstance(record, _RECORD_TYPES[kind]):
                     raise TypeError(f"Cannot store {type(record).__name__} as UAC {kind}.")
+                store[record.id] = record
+                if kind == "user":
+                    self._detailed_user_ids.add(record.id)
+            for entity_id in set(read_ids) - {record.id for record in records}:
+                store.pop(entity_id, None)
+                if kind == "user":
+                    self._detailed_user_ids.discard(entity_id)
 
     # --- Internal ---
 
@@ -343,28 +445,37 @@ class UacSnapshot:
         entity_ids: set[str],
         removed_entity_ids: set[str],
     ) -> None:
+        kind = _SECTION_KINDS.get(section)
+        if kind is None:
+            raise ValueError(f"UAC section '{section}' does not support scoped refresh.")
         with self._lock:
             retained_ids = sorted(entity_ids - removed_entity_ids)
-            if section == "users":
-                store: dict[str, Any] = self._users
-                if retained_ids:
-                    records = self._fetcher.get_users(detail=True, user_ids=retained_ids)
-                    self._users.update({record.id: record for record in records})
-                    self._detailed_user_ids.update(record.id for record in records)
-            elif section == "roles":
-                store = self._roles
-                if retained_ids:
-                    self._roles.update({r.id: r for r in self._fetcher.get_roles(entity_ids=retained_ids)})
-            elif section == "permission_templates":
-                store = self._permission_templates
-                if retained_ids:
-                    templates = self._fetcher.get_permission_templates(entity_ids=retained_ids)
-                    self._permission_templates.update({template.id: template for template in templates})
-            else:
-                raise ValueError(f"UAC section '{section}' does not support scoped refresh.")
+            if retained_ids:
+                self.store_records(kind, self._read_records(kind, retained_ids), read_ids=retained_ids)
+            store = self._store(kind)
             for entity_id in removed_entity_ids:
                 store.pop(entity_id, None)
             self._mark_loaded(section)
+
+    def _read_records(self, kind: UacKind, entity_ids: list[str]) -> Sequence[UacRecord]:
+        if kind == "user":
+            return self._fetcher.get_users(detail=True, user_ids=entity_ids)
+        if kind == "role":
+            return self._fetcher.get_roles(entity_ids=entity_ids)
+        if kind == "permission_template":
+            return self._fetcher.get_permission_templates(entity_ids=entity_ids)
+        if kind == "domain":
+            return self._fetcher.get_domains(entity_ids=entity_ids)
+        return self._fetcher.get_resources(entity_ids=entity_ids)
+
+    def _store(self, kind: UacKind) -> dict[str, Any]:
+        return {
+            "user": self._users,
+            "role": self._roles,
+            "permission_template": self._permission_templates,
+            "domain": self._domains,
+            "resource": self._resources,
+        }[kind]
 
     def _ensure_roles(self) -> None:
         if not self._loaded["roles"]:
@@ -389,6 +500,30 @@ class UacSnapshot:
             self._permission_templates = {record.id: record for record in self._fetcher.get_permission_templates()}
             self._drop_wrappers(self._template_cache, self._permission_templates)
             self._mark_loaded("permission_templates")
+
+    def _ensure_domains(self) -> None:
+        if not self._loaded["domains"]:
+            self._refresh_domains()
+        elif "domains" in self._stale_sections:
+            self._try_refresh("domains")
+
+    def _refresh_domains(self) -> None:
+        with self._lock:
+            self._domains = {record.id: record for record in self._fetcher.get_domains()}
+            self._drop_wrappers(self._domain_cache, self._domains)
+            self._mark_loaded("domains")
+
+    def _ensure_resources(self) -> None:
+        if not self._loaded["resources"]:
+            self._refresh_resources()
+        elif "resources" in self._stale_sections:
+            self._try_refresh("resources")
+
+    def _refresh_resources(self) -> None:
+        # Resource views stay valid without a membership item, so they are not dropped.
+        with self._lock:
+            self._resources = {record.id: record for record in self._fetcher.get_resources()}
+            self._mark_loaded("resources")
 
     def _ensure_ldap_servers(self) -> None:
         if not self._loaded["ldap_servers"]:
@@ -458,17 +593,64 @@ class UacSnapshot:
             view = self._template_cache[template_id] = UacPermissionTemplate(snapshot=self, id=template_id)
         return view
 
+    def _wrap_domain(self, domain_id: str) -> UacDomain:
+        from videoipath_automation_tool.apps.preferences.uac.domain import UacDomain
 
-_SECTIONS: tuple[UacSection, ...] = ("users", "roles", "permission_templates", "ldap_servers", "password_policy")
+        view = self._domain_cache.get(domain_id)
+        if view is None:
+            view = self._domain_cache[domain_id] = UacDomain(snapshot=self, id=domain_id)
+        return view
+
+    def _wrap_resource(self, key: str) -> UacResource:
+        from videoipath_automation_tool.apps.preferences.uac.domain import UacResource
+
+        view = self._resource_cache.get(key)
+        if view is None:
+            view = self._resource_cache[key] = UacResource(snapshot=self, id=key)
+        return view
+
+
+def resource_key(resource_type: str, resource_id: str) -> str:
+    """Membership key ``<type>:<id>`` of a resource; device ids are validated."""
+    if not resource_type or ":" in resource_type:
+        raise ValueError(f"Invalid UAC resource type {resource_type!r}.")
+    if not resource_id:
+        raise ValueError("A UAC resource id must not be empty.")
+    if resource_type == "device":
+        resource_id = validate_device_id_including_virtual(resource_id)
+    return f"{resource_type}:{resource_id}"
+
+
+_SECTIONS: tuple[UacSection, ...] = (
+    "users",
+    "roles",
+    "permission_templates",
+    "domains",
+    "resources",
+    "ldap_servers",
+    "password_policy",
+)
 _SECTION_KINDS: dict[UacSection, UacKind] = {
     "users": "user",
     "roles": "role",
     "permission_templates": "permission_template",
+    "domains": "domain",
+    "resources": "resource",
+}
+_KIND_SECTION: dict[UacKind, UacSection] = {kind: section for section, kind in _SECTION_KINDS.items()}
+_RECORD_TYPES: dict[UacKind, type[UacRecord]] = {
+    "user": UacApiUser,
+    "role": UacApiRole,
+    "permission_template": UacApiPermissionTemplate,
+    "domain": UacApiDomain,
+    "resource": UacApiResource,
 }
 _REFRESHERS = {
     "users": UacSnapshot._refresh_users,
     "roles": UacSnapshot._refresh_roles,
     "permission_templates": UacSnapshot._refresh_permission_templates,
+    "domains": UacSnapshot._refresh_domains,
+    "resources": UacSnapshot._refresh_resources,
     "ldap_servers": UacSnapshot._refresh_ldap_servers,
     "password_policy": UacSnapshot._refresh_password_policy,
 }
@@ -476,4 +658,4 @@ _REFRESH_ERRORS = (UacError, ApiError, ValidationError, OSError, ValueError, req
 _logger = logging.getLogger("videoipath_automation_tool_uac_snapshot")
 
 
-__all__ = ["UacSection", "UacSnapshot"]
+__all__ = ["UacSection", "UacSnapshot", "resource_key"]

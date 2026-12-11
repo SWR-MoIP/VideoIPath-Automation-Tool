@@ -60,10 +60,18 @@ def test_create_only_transaction_reads_nothing_before_writing(app: UacApp, rest:
         result = transaction.commit()
 
     assert result.created_ids == ["user-c", "roles-new-0"]
-    assert [call for call in rest.get_calls if " where " in call] == [
-        "/rest/v2/data/status/userman/users/* where _id='user-c' /**",
-        "/rest/v2/data/config/security/users/roles/* where _id='roles-new-0' /**",
-    ]
+    assert rest.get_calls == []  # nothing was loaded, so nothing needs a refresh either
+    assert "user-c" in [user.name for user in app.users]
+
+
+def test_create_refreshes_only_the_new_entity_of_a_loaded_section(app: UacApp, rest: FakeRest) -> None:
+    assert app.roles
+    rest.get_calls.clear()
+
+    result = app.create_role("Synthetic Role")
+
+    assert rest.get_calls == ["/rest/v2/data/config/security/users/roles/* where _id='roles-new-0' /**"]
+    assert [role.id for role in app.roles] == ["role-read", *result.created_ids]
 
 
 # --- Setter edits ---

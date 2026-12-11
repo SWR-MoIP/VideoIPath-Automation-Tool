@@ -12,7 +12,13 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
-from videoipath_automation_tool.apps.preferences.uac.domain import UacPermissionTemplate, UacRole, UacUser
+from videoipath_automation_tool.apps.preferences.uac.domain import (
+    UacDomain,
+    UacPermissionTemplate,
+    UacResource,
+    UacRole,
+    UacUser,
+)
 from videoipath_automation_tool.apps.preferences.uac.model import (
     UacAuthMethod,
     UacDomainPermissions,
@@ -23,7 +29,7 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
 from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSnapshot
 from videoipath_automation_tool.apps.preferences.uac.transaction import UacCommitResult, UacTransaction
 
-Editable = UacUser | UacRole | UacPermissionTemplate
+Editable = UacUser | UacRole | UacPermissionTemplate | UacDomain | UacResource
 
 
 class _HasUacWriteState(Protocol):
@@ -46,7 +52,7 @@ class UacWriteMixin:
         return UacTransaction(self._uac_api, self._get_snapshot(), logger=self._logger)
 
     def update(self: _HasUacWriteState, obj: Editable | Sequence[Editable]) -> UacCommitResult:
-        """Commit pending setter edits of users, roles or permission templates.
+        """Commit pending setter edits of users, roles, permission templates, domains or resources.
 
         Unapplied edits stay on the objects (after a conflict or failure), so ``update()`` can be
         called again once the cause is fixed. For batched changes use :meth:`transaction`.
@@ -216,6 +222,41 @@ class UacWriteMixin:
         check_conflicts: bool = True,
     ) -> UacCommitResult:
         return self.transaction().delete_permission_template(template).commit(check_conflicts=check_conflicts)
+
+    # --- Domains ---
+
+    def create_domain(self: _HasUacWriteState, name: str, *, description: str = "") -> UacCommitResult:
+        """Create a domain; its server-assigned id is in ``result.created_ids``."""
+        return self.transaction().create_domain(name, description=description).commit()
+
+    def update_domain(
+        self: _HasUacWriteState,
+        domain: UacDomain | str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        check_conflicts: bool = True,
+    ) -> UacCommitResult:
+        transaction = self.transaction().update_domain(domain, name=name, description=description)
+        return transaction.commit(check_conflicts=check_conflicts)
+
+    def delete_domain(
+        self: _HasUacWriteState, domain: UacDomain | str, *, check_conflicts: bool = True
+    ) -> UacCommitResult:
+        return self.transaction().delete_domain(domain).commit(check_conflicts=check_conflicts)
+
+    # --- Resources (domain memberships) ---
+
+    def set_resource_domains(
+        self: _HasUacWriteState,
+        resource: UacResource,
+        domains: Sequence[UacDomain | str],
+        *,
+        check_conflicts: bool = True,
+    ) -> UacCommitResult:
+        """Set the domains of a resource (ids, names or domain objects); ``[]`` removes all memberships."""
+        transaction = self.transaction().set_resource_domains(resource, domains)
+        return transaction.commit(check_conflicts=check_conflicts)
 
 
 __all__ = ["UacWriteMixin"]
