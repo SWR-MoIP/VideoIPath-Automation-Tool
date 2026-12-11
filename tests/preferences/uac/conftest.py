@@ -25,7 +25,8 @@ class FakeRest:
     Serves the fixture payloads the way VideoIPath does: the user skeleton projection only carries
     scalar fields plus ``authState`` / ``permissions``, ``where _id=…`` filters select items, user
     actions and PATCH actions check revisions, domains get server-assigned ids, and an empty
-    resource membership is rejected. Failures can be injected per test.
+    resource membership is rejected. The permission catalog is a trimmed copy of 2025.4.27's.
+    Failures can be injected per test.
     """
 
     def __init__(self, payloads: dict[str, Any]) -> None:
@@ -53,6 +54,8 @@ class FakeRest:
             raise ApiResponseError(path, "SERVER_ERROR", ["Synthetic read failure"])
         if "/passwordPolicy/" in decoded:
             return _response(copy.deepcopy(self.payloads["passwordPolicy"]))
+        if "/system/enums/security/" in decoded:
+            return _response(copy.deepcopy(self.payloads["securityEnums"]))
 
         section, keys = _section(decoded)
         items = copy.deepcopy(self._items(section))

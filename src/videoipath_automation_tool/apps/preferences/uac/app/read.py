@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         UacPasswordPolicy,
         UacPermissionTemplate,
         UacResource,
+        UacResourceType,
         UacRole,
         UacUser,
     )
@@ -136,6 +137,23 @@ class UacReadMixin:
 
     def get_password_policy(self: _HasUacReadState) -> UacPasswordPolicy:
         return self._get_snapshot().get_password_policy()
+
+    # --- Permission catalog ---
+
+    @property
+    def resource_types(self: _HasUacReadState) -> list[UacResourceType]:
+        """Resource types this server knows: what role permissions and domain memberships may use.
+
+        Read from the server, because the catalog differs between VideoIPath versions.
+        """
+        return self._get_snapshot().get_resource_types()
+
+    def get_resource_types(self: _HasUacReadState) -> list[UacResourceType]:
+        return self._get_snapshot().get_resource_types()
+
+    def get_resource_type(self: _HasUacReadState, type_id: str) -> UacResourceType | None:
+        """One resource type by id, e.g. ``get_resource_type("device")``; ``None`` if this server has no such type."""
+        return self._get_snapshot().get_resource_type(type_id)
 
     def _get_snapshot(self: _HasUacReadState) -> UacSnapshot:
         if self._snapshot is None:

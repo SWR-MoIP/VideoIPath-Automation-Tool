@@ -38,12 +38,20 @@ if TYPE_CHECKING:
         UacPasswordPolicy,
         UacPermissionTemplate,
         UacResource,
+        UacResourceType,
         UacRole,
         UacUser,
     )
 
 UacSection = Literal[
-    "users", "roles", "permission_templates", "domains", "resources", "ldap_servers", "password_policy"
+    "users",
+    "roles",
+    "permission_templates",
+    "domains",
+    "resources",
+    "ldap_servers",
+    "password_policy",
+    "resource_types",
 ]
 UacRecord = UacApiUser | UacApiRole | UacApiPermissionTemplate | UacApiDomain | UacApiResource
 
@@ -72,6 +80,7 @@ class UacSnapshot:
         self._resources: dict[str, UacApiResource] = {}
         self._ldap_servers: list[UacApiLdapServer] = []
         self._password_policy: UacPasswordPolicy | None = None
+        self._resource_types: dict[str, UacResourceType] = {}
         self._user_cache: dict[str, UacUser] = {}
         self._role_cache: dict[str, UacRole] = {}
         self._template_cache: dict[str, UacPermissionTemplate] = {}
@@ -336,6 +345,21 @@ class UacSnapshot:
             raise UacEntityNotFoundError("passwordPolicy", "configuration")
         return self._password_policy
 
+    # --- Permission catalog (differs between VideoIPath versions) ---
+
+    @property
+    def resource_types(self) -> list[UacResourceType]:
+        return self.get_resource_types()
+
+    def get_resource_types(self) -> list[UacResourceType]:
+        """Resource types this server knows, for role permissions and domain memberships."""
+        self._ensure_resource_types()
+        return list(self._resource_types.values())
+
+    def get_resource_type(self, type_id: str) -> UacResourceType | None:
+        self._ensure_resource_types()
+        return self._resource_types.get(type_id)
+
     def __repr__(self) -> str:
         return format_repr(
             self,
@@ -551,6 +575,25 @@ class UacSnapshot:
             )
             self._mark_loaded("password_policy")
 
+    def _ensure_resource_types(self) -> None:
+        if not self._loaded["resource_types"]:
+            self._refresh_resource_types()
+        elif "resource_types" in self._stale_sections:
+            self._try_refresh("resource_types")
+
+    def _refresh_resource_types(self) -> None:
+        from videoipath_automation_tool.apps.preferences.uac.domain import UacResourceType
+
+        with self._lock:
+            catalog = self._fetcher.get_security_catalog()
+            categories = {key: entry.description.label for key, entry in catalog.resource_categories.items()}
+            records = sorted(catalog.resource_types.values(), key=lambda record: record.id)
+            self._resource_types = {
+                record.id: UacResourceType.from_api(record, category_name=categories.get(record.props.category, ""))
+                for record in records
+            }
+            self._mark_loaded("resource_types")
+
     def _mark_loaded(self, section: UacSection) -> None:
         self._loaded[section] = True
         self._stale_sections.discard(section)
@@ -629,6 +672,7 @@ _SECTIONS: tuple[UacSection, ...] = (
     "resources",
     "ldap_servers",
     "password_policy",
+    "resource_types",
 )
 _SECTION_KINDS: dict[UacSection, UacKind] = {
     "users": "user",
@@ -653,6 +697,7 @@ _REFRESHERS = {
     "resources": UacSnapshot._refresh_resources,
     "ldap_servers": UacSnapshot._refresh_ldap_servers,
     "password_policy": UacSnapshot._refresh_password_policy,
+    "resource_types": UacSnapshot._refresh_resource_types,
 }
 _REFRESH_ERRORS = (UacError, ApiError, ValidationError, OSError, ValueError, requests.RequestException)
 _logger = logging.getLogger("videoipath_automation_tool_uac_snapshot")

@@ -11,6 +11,7 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacApiPasswordPolicy,
     UacApiPermissionTemplate,
     UacApiResource,
+    UacApiResourceType,
     UacApiRole,
     UacApiUser,
     UacAuthMethod,
@@ -19,6 +20,7 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacDomainPermissions,
     UacLdapSelection,
     UacRolePermissions,
+    UacRoleType,
     UacUserPermissions,
 )
 from videoipath_automation_tool.apps.preferences.uac.model.common import UacEditableModel
@@ -455,12 +457,62 @@ class UacPasswordPolicy(UacApiPasswordPolicy):
     """Stable public view of the server password policy."""
 
 
+class UacResourceType(FrozenModel):
+    """A resource type of this server's permission catalog, e.g. ``device`` ("Device Driver").
+
+    Role permissions are keyed by ``id`` and may grant the ``verbs`` listed here. The catalog differs
+    between VideoIPath versions; ``role_type`` tells which role can hold this type.
+    """
+
+    id: str
+    name: str
+    description: str
+    category: str
+    category_name: str
+    domain_mode: str
+    verbs: tuple[str, ...]
+
+    @property
+    def role_type(self) -> UacRoleType | None:
+        """``domainRole`` or ``globalRole``; ``None`` for a fixed type, which no role can hold."""
+        return _ROLE_TYPE_BY_DOMAIN_MODE.get(self.domain_mode)
+
+    @classmethod
+    def from_api(cls, record: UacApiResourceType, *, category_name: str = "") -> UacResourceType:
+        verbs = sorted(record.props.security.verbs.items(), key=lambda item: (item[1].sort_order, item[0]))
+        return cls(
+            id=record.id,
+            name=record.description.label or record.id,
+            description=record.description.description,
+            category=record.props.category,
+            category_name=category_name or record.props.category,
+            domain_mode=record.props.security.domain_mode,
+            verbs=tuple(verb for verb, _ in verbs),
+        )
+
+    def __repr__(self) -> str:
+        return format_repr(self, id=self.id, name=self.name, role_type=self.role_type, verbs=list(self.verbs))
+
+    __str__ = __repr__
+
+
+# --- Internal ---
+
+# The VideoIPath UI offers types of these domain modes in the role editor ("fixed" types: none).
+_ROLE_TYPE_BY_DOMAIN_MODE: dict[str, UacRoleType] = {
+    "normal": "domainRole",
+    "domainAutomatic": "domainRole",
+    "global": "globalRole",
+}
+
+
 __all__ = [
     "UacDomain",
     "UacLdapServer",
     "UacPasswordPolicy",
     "UacPermissionTemplate",
     "UacResource",
+    "UacResourceType",
     "UacRole",
     "UacUser",
 ]

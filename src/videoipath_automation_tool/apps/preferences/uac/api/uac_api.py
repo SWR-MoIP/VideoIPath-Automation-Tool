@@ -22,6 +22,7 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacApiPermissionTemplate,
     UacApiResource,
     UacApiRole,
+    UacApiSecurityCatalog,
     UacApiUser,
     UacApiUserMutation,
     UacApiUserWrite,
@@ -92,6 +93,22 @@ class UacAPI:
         else:
             items = self._items(f"{_RESOURCES}/**", _RESOURCES_KEYS)
         return [UacApiResource.model_validate(item) for item in items]
+
+    def get_security_catalog(self) -> UacApiSecurityCatalog:
+        """The server's permission catalog: resource types with verbs and domain mode, categories.
+
+        It differs between VideoIPath versions, so role permissions are checked against it.
+        """
+        response = self.vip_connector.rest.get(_SECURITY_ENUMS_PATH)
+        node = _node(response.data, _SECURITY_ENUMS_KEYS)
+        if not node or not node.get("resourceType"):
+            raise UacMalformedResponseError(_SECURITY_ENUMS_KEYS, "a resourceType enum")
+        return UacApiSecurityCatalog.model_validate(node)
+
+    @property
+    def server_version(self) -> str | None:
+        """The VideoIPath version reported by the connector, for messages."""
+        return getattr(self.vip_connector, "videoipath_version", None)
 
     def get_ldap_servers(self) -> list[UacApiLdapServer]:
         items = self._items(_LDAP_PATH, ("config", "userman", "ldapservers"))
@@ -220,6 +237,8 @@ _RESOURCES = "/rest/v2/data/config/domainman/localDomainMemberships"
 _RESOURCES_KEYS = ("config", "domainman", "localDomainMemberships")
 _LDAP_PATH = "/rest/v2/data/config/userman/ldapservers/**"
 _POLICY_PATH = "/rest/v2/data/status/userman/passwordPolicy/*"
+_SECURITY_ENUMS_PATH = "/rest/v2/data/status/system/enums/security/**"
+_SECURITY_ENUMS_KEYS = ("status", "system", "enums", "security")
 
 
 # --- Internal: scoped query paths ---

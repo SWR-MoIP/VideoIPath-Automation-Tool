@@ -71,6 +71,12 @@ class UacDomainPermissions(UacApiBaseModel):
 
 
 class UacPermissionRule(UacApiBaseModel):
+    """Verbs a role grants on one resource type (``uac.resource_types`` lists the valid ones).
+
+    VideoIPath 2026 adds ``inheritMode`` (``"any"`` when not sent); earlier versions drop it. It is
+    kept as an extra field and sent back unchanged.
+    """
+
     verbs: list[str] = Field(default_factory=list)
     inherited: list[str] = Field(default_factory=list)
 

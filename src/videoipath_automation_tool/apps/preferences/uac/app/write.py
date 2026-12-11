@@ -3,6 +3,7 @@
 Every method here opens a transaction, stages one change and commits it, so they all share the
 commit semantics of :class:`UacTransaction`: :class:`UacCommitConflictError` when the entity changed
 on the server since it was read (nothing written), :class:`UacCommitError` when a write failed.
+Permissions that do not fit this server raise :class:`UacInvalidPermissionsError` before staging.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacDomainPermissions,
     UacLdapSelection,
     UacRolePermissions,
+    UacRoleType,
     UacUserPermissions,
 )
 from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSnapshot
@@ -150,7 +152,7 @@ class UacWriteMixin:
         *,
         description: str = "",
         permissions: UacRolePermissions | None = None,
-        role_type: str = "domainRole",
+        role_type: UacRoleType = "domainRole",
     ) -> UacCommitResult:
         transaction = self.transaction().create_role(
             name,
@@ -167,7 +169,7 @@ class UacWriteMixin:
         name: str | None = None,
         description: str | None = None,
         permissions: UacRolePermissions | None = None,
-        role_type: str | None = None,
+        role_type: UacRoleType | None = None,
         check_conflicts: bool = True,
     ) -> UacCommitResult:
         transaction = self.transaction().update_role(

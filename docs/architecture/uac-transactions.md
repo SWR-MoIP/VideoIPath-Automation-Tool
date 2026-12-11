@@ -3,7 +3,8 @@
 `app.preferences.uac` manages what the VideoIPath settings group "User and Access Control"
 holds: users, roles, permission templates, domains and resources (the domain memberships of
 devices, profiles, ...), plus read access to LDAP servers and the password policy. Verified
-against VideoIPath 2025.4.9.
+against VideoIPath 2024.4.30, 2025.4.9, 2025.4.27 and 2026.4.2 (the REST endpoints are the same;
+on 2024 the UI shows these pages in its Security app).
 
 The UAC app is in **beta**: creating it emits a `UserWarning` and a log warning.
 
@@ -15,7 +16,8 @@ on, both are part of User and Access Control. The library follows the UI:
 - `app.preferences.uac` covers everything `app.security` does (see the mapping below).
 - On a 2025 or later server, creating `app.security` emits a `DeprecationWarning`. It keeps
   working unchanged and stays available as long as VideoIPath 2024 is supported.
-- On a 2024 server there is no warning; use `app.security` there.
+- On a 2024 server there is no warning, and `app.security` works as before. `app.preferences.uac`
+  works on 2024 too.
 
 | `app.security` (2024) | `app.preferences.uac` (2025+) |
 |---|---|
@@ -34,6 +36,48 @@ Differences: UAC writes go through the same conflict-checked commit as every oth
 Domain arguments accept ids, names or `UacDomain` objects; an ambiguous name raises
 `ValueError`. `create_domain()` does not refuse a name that already exists (the server allows
 it); check with `find_domain_by_name()` first if you need unique names.
+
+## Permissions depend on the VideoIPath version
+
+Which resource types a role can grant, and with which verbs, differs between VideoIPath versions.
+The server publishes its catalog at `/rest/v2/data/status/system/enums/security`; UAC reads it
+from there and exposes it as `uac.resource_types` (`UacResourceType`: `id`, `name`, `category`,
+`domain_mode`, `verbs`, `role_type`).
+
+Examples from the verified versions:
+
+| | 2024.4.30 | 2025.4.27 | 2026.4.2 |
+|---|---|---|---|
+| Apps a global role can grant (`app…`) | 21, e.g. `appAdminGuide`, `appAlarms`, `appTopology` | 8 | 5 (`appInventory`, `appTopology`, `appServiceMonitor` gone) |
+| Types a domain role can grant | 12, incl. `uploadedResources` (2024 only) | 12, `CCM` new | 17: adds `filter`, `maintenanceBooking`, `operateComponent`, `alarmOverride`, `endpointGroupSchema` |
+| `deviceMatrix` verbs | read, update, create, execute | read, update, create, execute | update |
+| Permission rule fields | `verbs`, `inherited` | `verbs`, `inherited` | adds `inheritMode` (`"any"` if not sent) |
+| Default roles | incl. `operator` | `matrix_management` instead of `operator` | adds `filters_management`, `panel_management` |
+
+How VideoIPath treats permissions that do not fit (the same on all three versions):
+
+- a verb the type does not offer, or a type the role type cannot hold (a `domainRole` holds types of
+  domain mode `normal` / `domainAutomatic`, a `globalRole` those of mode `global`, no role holds
+  `fixed` types): rejected with HTTP 422;
+- a resource type it does not know: **accepted and silently dropped**, the commit reports success;
+- a permission template that references a role that does not exist: stored as is;
+- a domain membership of an unknown resource type: rejected with HTTP 400.
+
+UAC therefore checks permissions against the server before it stages them, and raises
+`UacInvalidPermissionsError` (a `UacError` and a `ValueError`) listing every problem; nothing is
+staged or written. It checks the role permissions of `create_role()` / `update_role()` / role
+setters, the role and template references of permission templates and users, and the resource type
+of a new domain membership. Entries that are unchanged from the server's record are not checked, so
+an unrelated update of a role that still holds an outdated type (e.g. after a server upgrade) works.
+
+```python
+device = uac.get_resource_type("device")       # None if this server has no such type
+permissions = UacRolePermissions(byResourceType={"device": UacPermissionRule(verbs=["read"])})
+uac.create_role("Device readers", permissions=permissions)
+```
+
+Values returned by getters (`role.permissions`, `template.domain_permissions`, `resource.domains`,
+...) are copies: change them and assign them back to stage the change.
 
 ## Editing objects
 
@@ -182,6 +226,7 @@ succeeds; the errors are in `result.refresh_errors` and the section reloads on i
 
 `create_user()`, `update_role()`, `create_domain()`, `set_resource_domains()` and the other
 keyword methods on `uac` stage one operation and commit it right away. They return the `UacCommitResult` and
-raise `UacCommitConflictError` or `UacCommitError` exactly like `transaction.commit()`.
+raise `UacCommitConflictError` or `UacCommitError` exactly like `transaction.commit()`, and
+`UacInvalidPermissionsError` before staging (see above).
 
 All UAC errors derive from `UacError`.

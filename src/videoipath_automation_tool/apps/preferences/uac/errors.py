@@ -119,6 +119,25 @@ class UacPendingEditsError(UacError):
         )
 
 
+class UacInvalidPermissionsError(UacError, ValueError):
+    """Permissions or references this VideoIPath server does not support; nothing was staged.
+
+    Raised before anything is written. Resource types, their verbs and the default roles differ
+    between VideoIPath versions, and the server silently drops resource types it does not know and
+    stores references to roles or templates that do not exist. ``uac.resource_types`` lists what
+    this server supports.
+    """
+
+    def __init__(self, kind: str, entity_id: str, problems: list[str], *, server_version: str | None = None) -> None:
+        self.kind = kind
+        self.entity_id = entity_id
+        self.problems = list(problems)
+        self.server_version = server_version
+        server = f"VideoIPath {server_version}" if server_version else "this VideoIPath server"
+        listed = "; ".join(self.problems)
+        super().__init__(f"UAC {kind.replace('_', ' ')} '{entity_id}' is not valid on {server}: {listed}.")
+
+
 # --- Internal ---
 
 _MAX_LISTED_FAILURES = 5
@@ -135,6 +154,7 @@ __all__ = [
     "UacConflict",
     "UacEntityNotFoundError",
     "UacError",
+    "UacInvalidPermissionsError",
     "UacMalformedResponseError",
     "UacPendingEditsError",
     "UacRequestError",

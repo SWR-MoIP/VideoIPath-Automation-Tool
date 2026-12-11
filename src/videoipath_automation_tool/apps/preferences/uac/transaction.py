@@ -11,6 +11,10 @@ its own request, and every other collection (resources, permission templates, ro
 one PATCH. A commit can therefore be partially applied. It then raises :class:`UacCommitError`, whose ``result`` lists
 every applied and failed operation. Failed operations stay staged, so ``rebase()`` + ``commit()``
 retries exactly those.
+
+Permissions are checked against the server's catalog when they are staged (see
+:mod:`permission_checks`): the catalog differs between VideoIPath versions, and the server silently
+drops resource types it does not know.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar
 import requests
 from pydantic import BaseModel, Field, ValidationError
 
+from videoipath_automation_tool.apps.preferences.uac import permission_checks
 from videoipath_automation_tool.apps.preferences.uac.errors import (
     UacCommitConflictError,
     UacCommitError,
@@ -48,6 +53,7 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacKind,
     UacLdapSelection,
     UacRolePermissions,
+    UacRoleType,
     UacUserPermissions,
 )
 from videoipath_automation_tool.connector.errors import ApiError
@@ -245,9 +251,11 @@ class UacTransaction:
                 pending.append((kind, item.id, edits))
 
         self._snapshot.ensure_user_details(entity_id for kind, entity_id, _ in pending if kind == "user")
-        for kind, entity_id, edits in pending:
+        for kind, entity_id, edits in pending:  # check all before staging any
             if kind == "user":
                 _validate_user_intents(edits)
+            self._check_permissions(kind, entity_id, edits, self._record(kind, entity_id))
+        for kind, entity_id, edits in pending:
             self._stage_update(kind, entity_id, edits)
             self._operations[(kind, entity_id)].snapshot_backed = True
         for kind, entity_id, _ in pending:
@@ -292,6 +300,10 @@ class UacTransaction:
             password=password,
             permissions=permissions,
         )
+        if permissions is not None:
+            permission_checks.check_user(
+                self._snapshot, name, permissions=permissions, baseline=None, server_version=self._api.server_version
+            )
         self._stage("user", "add", name, payload=payload)
         return self
 
@@ -348,12 +360,21 @@ class UacTransaction:
         *,
         description: str = "",
         permissions: UacRolePermissions | None = None,
-        role_type: str = "domainRole",
+        role_type: UacRoleType = "domainRole",
     ) -> UacTransaction:
+        """Stage a new role. ``permissions`` must fit this server's catalog (see ``uac.resource_types``)."""
         payload = UacApiRoleWrite(
             desc=UacDescription(label=name, desc=description),
             permissions=permissions or UacRolePermissions(),
             type=role_type,
+        )
+        permission_checks.check_role(
+            self._snapshot,
+            name,
+            role_type=payload.type,
+            permissions=payload.permissions,
+            baseline=None,
+            server_version=self._api.server_version,
         )
         self._stage("role", "add", name, payload=payload)
         return self
@@ -365,7 +386,7 @@ class UacTransaction:
         name: str | None = None,
         description: str | None = None,
         permissions: UacRolePermissions | None = None,
-        role_type: str | None = None,
+        role_type: UacRoleType | None = None,
     ) -> UacTransaction:
         fields = {"name": name, "description": description, "permissions": permissions, "type": role_type}
         intents = {key: value for key, value in fields.items() if value is not None}
@@ -391,6 +412,13 @@ class UacTransaction:
         payload = UacApiPermissionTemplateWrite(
             desc=UacDescription(label=name, desc=description),
             domainPermissions=permissions or UacDomainPermissions(),
+        )
+        permission_checks.check_template(
+            self._snapshot,
+            name,
+            permissions=payload.domain_permissions,
+            baseline=None,
+            server_version=self._api.server_version,
         )
         self._stage("permission_template", "add", name, payload=payload)
         return self
@@ -539,8 +567,46 @@ class UacTransaction:
 
     def _stage_update(self, kind: UacKind, entity_id: str, intents: dict[str, Any]) -> None:
         baseline = self._record(kind, entity_id)
+        self._check_permissions(kind, entity_id, intents, baseline)
         # Only a resource can lack a record: it has no memberships yet, and must not get any concurrently.
         self._stage(kind, "update", entity_id, baseline=baseline, intents=intents, expect_absent=baseline is None)
+
+    def _check_permissions(
+        self, kind: UacKind, entity_id: str, intents: dict[str, Any], baseline: BaseModel | None
+    ) -> None:
+        """Check staged permissions against this server (see :mod:`permission_checks`) before staging them."""
+        existing = self._operations.get((kind, entity_id))
+        merged = {**(existing.intents if existing is not None else {}), **intents}
+        version = self._api.server_version
+        if kind == "role" and isinstance(baseline, UacApiRole) and ({"permissions", "type"} & intents.keys()):
+            permission_checks.check_role(
+                self._snapshot,
+                entity_id,
+                role_type=merged.get("type", baseline.type),
+                permissions=UacRolePermissions.model_validate(merged.get("permissions", baseline.permissions)),
+                baseline=baseline,
+                server_version=version,
+            )
+        elif (
+            kind == "permission_template"
+            and isinstance(baseline, UacApiPermissionTemplate)
+            and "domainPermissions" in intents
+        ):
+            permission_checks.check_template(
+                self._snapshot,
+                entity_id,
+                permissions=UacDomainPermissions.model_validate(merged["domainPermissions"]),
+                baseline=baseline,
+                server_version=version,
+            )
+        elif kind == "user" and isinstance(baseline, UacApiUser) and "permissions" in intents:
+            permissions = UacApiUserWrite.model_validate({"permissions": merged["permissions"]}).permissions
+            if permissions is not None:
+                permission_checks.check_user(
+                    self._snapshot, entity_id, permissions=permissions, baseline=baseline, server_version=version
+                )
+        elif kind == "resource" and baseline is None:
+            permission_checks.check_resource_type(self._snapshot, entity_id, server_version=version)
 
     def _stage(
         self,
