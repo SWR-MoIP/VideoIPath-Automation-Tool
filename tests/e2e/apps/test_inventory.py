@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from videoipath_automation_tool.apps.videoipath_app import VideoIPathApp
 
-from ..helpers import MOCK_DRIVER, create_mock_device, unique_label
+from ..helpers import MOCK_DRIVER, create_mock_device, inventory_keeps_descriptor, unique_label
 
 pytestmark = pytest.mark.e2e
 
@@ -45,9 +45,14 @@ class TestInventoryLifecycle:
     def test_get_by_label_and_id(self, app: VideoIPathApp, state: InventoryState) -> None:
         assert state.label is not None
         device_id = state.device_ids[0]
+        by_id = app.inventory.get_device(device_id=device_id, config_only=True, custom_settings_type=MOCK_DRIVER)
+        if not inventory_keeps_descriptor(app):
+            # 2026 sets the inventory label itself; the device's own label lives in the topology.
+            assert by_id.configuration.label == f"mock [{state.address}]"
+            assert app.inventory.find_device_id_by_label(state.label, "user_defined_label_only") is None
+            return
         found = app.inventory.find_device_id_by_label(state.label, label_search_mode="user_defined_label_only")
         assert found == device_id
-        by_id = app.inventory.get_device(device_id=device_id, config_only=True, custom_settings_type=MOCK_DRIVER)
         by_label = app.inventory.get_device(
             label=state.label, label_search_mode="user_defined_label_only", config_only=True
         )
@@ -72,7 +77,8 @@ class TestInventoryLifecycle:
         assert diff.configuration_diff.changed
         app.inventory.update_device(device=staged)
         updated = app.inventory.get_device(device_id=device_id, config_only=True)
-        assert updated.configuration.description == "E2E inventory lifecycle device"
+        expected = "E2E inventory lifecycle device" if inventory_keeps_descriptor(app) else ""  # 2026: server's
+        assert updated.configuration.description == expected
 
     def test_dump_parse_clone(self, app: VideoIPathApp, state: InventoryState, e2e_addresses: Iterator[str]) -> None:
         device_id = state.device_ids[0]
@@ -85,7 +91,8 @@ class TestInventoryLifecycle:
         cloned = app.inventory.add_device(device=clone, address_check=False)
         state.device_ids.append(cloned.configuration.device_id)
         assert cloned.configuration.device_id != device_id
-        assert cloned.configuration.label == clone.configuration.label
+        if inventory_keeps_descriptor(app):
+            assert cloned.configuration.label == clone.configuration.label
 
     def test_disable_and_enable(self, app: VideoIPathApp, state: InventoryState) -> None:
         device_id = state.device_ids[0]
