@@ -199,9 +199,8 @@ class NetworkBuildSuite:
         for spec in build.network.devices:
             device_id = build.device_ids[spec.name]
             label = build.label_of(spec.name)
-            assert (
-                app.inventory.find_device_id_by_label(label, label_search_mode="user_defined_label_only") == device_id
-            )
+            # The canonical label: the device's topology label (VideoIPath 2026 sets the inventory label itself).
+            assert app.inventory.find_device_id_by_label(label, label_search_mode="canonical_label") == device_id
             device = app.inspect.get_device(device_id)
             assert device is not None
             expected = {build.label_of(neighbour) for neighbour in adjacency[spec.name]}
