@@ -1495,10 +1495,16 @@ asynchronously: on an idle server at the first read after the action returns,
 on a busy one (2025.4.27 during the e2e suite) only after a while, so
 `create_virtual_devices` re-reads the device skeleton for up to 15 s.
 
-Removing a virtual device via `updateTopology` removes it from the topology on
-both versions; 2025.4.27 also drops its entry from
-`status/network/virtualDevices`, while 2026.4.2 keeps that entry (removed only
-by `updateVirtualInstances` with `remove`).
+Removing a virtual device via `updateTopology` (as the GUI does) removes its
+node and, on 2025.4.27 and 2026.4.2 alike, normally its entry in
+`status/network/virtualDevices` too (on 2026.4.2 a moment after the action
+returns). Now and then the server keeps that entry: an orphan definition that no
+topology view lists (seen once on each version, against none in 24 removals).
+So after a committed removal the transaction reads `virtualDevices` and removes
+any entry of a removed `virtual.N` that is still listed, via
+`updateVirtualInstances` with `remove`. Removing an id the server dropped in the
+meantime is accepted (`ok`) on both versions; a rejected cleanup is logged as a
+warning, since the topology removal has already committed.
 
 Fixture: `tests/inspect/fixtures/2025.4.9/update_virtual_instances_create.json`.
 
