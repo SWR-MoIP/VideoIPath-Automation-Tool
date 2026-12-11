@@ -8,10 +8,10 @@ from typing import Any
 import pytest
 
 from videoipath_automation_tool.apps.inspect.domain.vertex import build_vertex
+from videoipath_automation_tool.apps.inspect.errors import InspectCommitConflictError
 from videoipath_automation_tool.apps.inspect.model.actions import InspectApiVertexControlProps, InspectApiVertexEditForm
 from videoipath_automation_tool.apps.inspect.snapshot import InspectSnapshot
 from videoipath_automation_tool.apps.inspect.transaction import InspectTransaction
-from videoipath_automation_tool.utils.cross_app_errors import ApiCommitConflictError
 
 from .test_domain_writes import _WriteApp
 from .test_transaction import FakeAPI, _vertex_data
@@ -201,7 +201,7 @@ def test_rebase_preserves_latest_priority_and_unknown_properties() -> None:
         api.vertices[VERTEX_ID].fields.controlProps = InspectApiVertexControlProps(
             configPriority="high", onlyInitial=True, extension="server-value"
         )
-        with pytest.raises(ApiCommitConflictError):
+        with pytest.raises(InspectCommitConflictError):
             tx.commit()
         assert api.update_calls == []
         tx.rebase().commit()

@@ -18,61 +18,64 @@ projections here are deliberately trimmed to stay well within the URI limit.
 
 from __future__ import annotations
 
-from videoipath_automation_tool.utils.cross_app_utils import (
-    MAX_QUERY_LENGTH,
-    build_req_path_data,
-    encode_req_path,
-)
+from videoipath_automation_tool.apps.inspect.errors import InspectQueryTooLongError
+from videoipath_automation_tool.utils.cross_app_utils import MAX_QUERY_LENGTH, encode_req_path
+
+# Base for all collector data reads.
+_DATA = "/rest/v2/data"
+
+# MAX_QUERY_LENGTH (shared URI length ceiling) is re-exported here. Verified Inspect queries are
+# ~200-370 chars; the full UI projection (thousands of chars) triggers HTTP 414 behind the proxy.
 
 
 def encode(path: str) -> str:
-    """Percent-encode a collector query path while preserving projection grammar characters."""
+    """Percent-encode a collector query path, preserving projection-grammar characters."""
     return encode_req_path(path)
 
 
 def device_skeleton() -> str:
     """GET path for the device skeleton (all devices, no module/port detail)."""
-    return build_req_path_data(_DEVICE_SKELETON)
+    return _build(_DEVICE_SKELETON)
 
 
 def device_detail(device_id: str) -> str:
     """GET path for one device's full nodeStatus sub-tree (modules, ports, vertexInfo, ...)."""
-    return build_req_path_data(f"/status/collector/inspect/nodeStatus/{device_id}/**")
+    return _build(f"/status/collector/inspect/nodeStatus/{device_id}/**")
 
 
 def edge_skeleton() -> str:
     """GET path for the lean edge skeleton (all device pairs, connectivity + status severities)."""
-    return build_req_path_data(_EDGE_SKELETON)
+    return _build(_EDGE_SKELETON)
 
 
 def edge_pair(pair_id: str) -> str:
     """GET path for a single external-edge device pair (targeted refresh)."""
-    return build_req_path_data(f"/status/collector/externalEdgesByDeviceKey/{pair_id}" + _EDGE_LEAN_TAIL)
+    return _build(f"/status/collector/externalEdgesByDeviceKey/{pair_id}" + _EDGE_LEAN_TAIL)
 
 
 def paths_section() -> str:
     """GET path for the services/paths section."""
-    return build_req_path_data(_PATHS_SECTION)
+    return _build(_PATHS_SECTION)
 
 
 def alarms_section() -> str:
     """GET path for the current-alarms section (``status/alarms/current``)."""
-    return build_req_path_data(_ALARMS_SECTION)
+    return _build(_ALARMS_SECTION)
 
 
 def collector_full() -> str:
     """GET path for the full collector aggregate (eager / fallback mode)."""
-    return build_req_path_data(_COLLECTOR_FULL)
+    return _build(_COLLECTOR_FULL)
 
 
 def virtual_templates() -> str:
     """GET path for all port templates (``status/network/virtualTemplates``)."""
-    return build_req_path_data(_VIRTUAL_TEMPLATES)
+    return _build(_VIRTUAL_TEMPLATES)
 
 
 def virtual_devices() -> str:
     """GET path for all virtual device definitions (``status/network/virtualDevices``)."""
-    return build_req_path_data(_VIRTUAL_DEVICES)
+    return _build(_VIRTUAL_DEVICES)
 
 
 def driver_factory_labels(device_id: str) -> str:
@@ -82,7 +85,7 @@ def driver_factory_labels(device_id: str) -> str:
     the driver graph from ``status/network/nGraphFromDrivers`` (not collector, not config nGraph).
     One device id returns the baseDevice plus all vertices/edges keyed by element id.
     """
-    return build_req_path_data(f"/status/network/nGraphFromDrivers/{device_id}/*/fDescriptor/**")
+    return _build(f"/status/network/nGraphFromDrivers/{device_id}/*/fDescriptor/**")
 
 
 def config_factory_labels(*element_ids: str) -> str:
@@ -94,7 +97,7 @@ def config_factory_labels(*element_ids: str) -> str:
     if not element_ids:
         raise ValueError("element_ids must not be empty.")
     clauses = " or ".join(f"_id='{element_id}' or deviceId='{element_id}'" for element_id in element_ids)
-    return build_req_path_data(f"/config/network/nGraphElements/* where {clauses} /fDescriptor/**")
+    return _build(f"/config/network/nGraphElements/* where {clauses} /fDescriptor/**")
 
 
 # --- Internal ---
@@ -151,6 +154,13 @@ _COLLECTOR_FULL = "/status/collector/**"
 # Virtual device / port-template definitions (network status, not collector).
 _VIRTUAL_TEMPLATES = "/status/network/virtualTemplates/**"
 _VIRTUAL_DEVICES = "/status/network/virtualDevices/**"
+
+
+def _build(path: str) -> str:
+    encoded = encode(_DATA + path)
+    if len(encoded) > MAX_QUERY_LENGTH:
+        raise InspectQueryTooLongError(len(encoded), MAX_QUERY_LENGTH)
+    return encoded
 
 
 __all__ = [

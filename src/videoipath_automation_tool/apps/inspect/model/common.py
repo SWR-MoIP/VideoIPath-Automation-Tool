@@ -5,16 +5,9 @@ from collections.abc import Callable
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, field_validator
 
-from videoipath_automation_tool.utils.cross_app_models import (
-    ApiBaseModel,
-    ApiResponseBaseModel,
-    ApiResponseDataBaseModel,
-    ApiResponseHeaderBaseModel,
-    FrozenModel,
-    InternalModel,
-)
+from videoipath_automation_tool.utils.cross_app_models import ApiBaseModel, FrozenModel, InternalModel
 from videoipath_automation_tool.utils.cross_app_utils import format_repr
 
 if TYPE_CHECKING:
@@ -91,8 +84,10 @@ InspectIconSize = Literal["auto", "large", "medium", "small"]
 # Video, Confirm Others). Mirrors the topology app's ``SdpStrategy``.
 InspectSdpStrategy = Literal["always", "once", "video"]
 
-# Vertex direction as reported in ``vertexInfo.vertexType`` (a "double" vertexInfo is the
-# bidirectional case and is surfaced as "BiDirectional").
+# Vertex direction as reported in ``vertexInfo.vertexType``. "BiDirectional" has two meanings:
+# the server reports it as the ``vertexType`` of a *single* vertex, and ``filter_ports(vertex_type=...)``
+# also uses it as the port-level direction of a "double" port (separate out and in vertices). Use
+# ``InspectPort.is_bidirectional`` to tell them apart.
 InspectVertexType = Literal["BiDirectional", "In", "Internal", "Out", "Undecided"]
 
 # Vertex kind from the vertex edit form's ``typeFields.type``. "ip", "codec" and "router" are
@@ -124,11 +119,15 @@ InspectMapCType = Literal["Topology", "Geo"]
 
 
 class InspectApiBaseModel(ApiBaseModel):
-    pass
+    """Base for Inspect wire models."""
 
 
-InspectInternalModel = InternalModel
-InspectFrozenModel = FrozenModel
+class InspectInternalModel(InternalModel):
+    """Base for mutable Inspect in-memory objects."""
+
+
+class InspectFrozenModel(FrozenModel):
+    """Base for immutable Inspect in-memory objects."""
 
 
 class InspectEditableModel(InspectInternalModel, ABC):
@@ -138,6 +137,8 @@ class InspectEditableModel(InspectInternalModel, ABC):
     Subclasses must provide ``snapshot``, ``id``, and :attr:`_edit_kind`. Staging helpers
     (:meth:`_stage` / :meth:`_staged`) are shared here.
     """
+
+    model_config = ConfigDict(validate_assignment=True, arbitrary_types_allowed=True)
 
     snapshot: InspectSnapshot
 
@@ -207,28 +208,34 @@ class InspectServiceStatus(InspectApiBaseModel):
     total: InspectApiStatusSummary | None = None
 
 
+class InspectApiRestV2Header(InspectApiBaseModel):
+    auth: bool
+    caption: str
+    code: str
+    errorCodes: list[Any] = Field(default_factory=list)
+    errorDetails: list[Any] = Field(default_factory=list)
+    id: str
+    msg: list[str] = Field(default_factory=list)
+    ok: bool
+    user: str
+
+
 class InspectApiPostRequestHeader(InspectApiBaseModel):
     id: int = 0
 
 
-class InspectApiSimpleActionResult(ApiResponseDataBaseModel):
+class InspectApiSimpleActionResult(InspectApiBaseModel):
     msg: list[str] = Field(default_factory=list)
     ok: bool
 
-    @property
-    def success(self) -> bool:
-        return self.ok
 
-
-class InspectApiSimpleActionResponse(
-    ApiResponseBaseModel[InspectApiSimpleActionResult],
-    InspectApiBaseModel,
-):
-    pass
+class InspectApiSimpleActionResponse(InspectApiBaseModel):
+    data: InspectApiSimpleActionResult
+    header: InspectApiRestV2Header
 
 
 class InspectApiActionValidationErrorResponse(InspectApiBaseModel):
-    header: ApiResponseHeaderBaseModel
+    header: InspectApiRestV2Header
 
 
 # --- Internal ---
@@ -254,6 +261,7 @@ __all__ = [
     "InspectApiDescriptor",
     "InspectApiEndpointStatus",
     "InspectApiPostRequestHeader",
+    "InspectApiRestV2Header",
     "InspectApiSimpleActionResponse",
     "InspectApiSimpleActionResult",
     "InspectApiStatusContext",

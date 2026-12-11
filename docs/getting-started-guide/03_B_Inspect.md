@@ -167,13 +167,14 @@ logs a warning).
 ### 3.3. Handling concurrent changes
 
 If another user changed a staged entity since you staged it, `commit()` raises
-`ApiCommitConflictError` and sends nothing:
+`InspectCommitConflictError` and sends nothing:
 
 ```python
-from videoipath_automation_tool.utils.cross_app_errors import ApiCommitConflictError
+from videoipath_automation_tool.apps.inspect import InspectCommitConflictError
+
 try:
     tx.commit()
-except ApiCommitConflictError as exc:
+except InspectCommitConflictError as exc:
     for conflict in exc.conflicts:
         print(conflict.entity_id, conflict.field_diffs)
     tx.rebase()      # re-fetch baselines, keep your intents

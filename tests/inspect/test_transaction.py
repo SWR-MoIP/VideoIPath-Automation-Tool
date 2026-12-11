@@ -13,7 +13,12 @@ from typing import Any
 
 import pytest
 
-from videoipath_automation_tool.apps.inspect.errors import InspectUnsupportedFieldError
+from videoipath_automation_tool.apps.inspect.errors import (
+    InspectCommitConflictError,
+    InspectCommitError,
+    InspectEntityNotFoundError,
+    InspectUnsupportedFieldError,
+)
 from videoipath_automation_tool.apps.inspect.model.actions import (
     InspectApiLookupEdgeResponseItem,
     InspectApiLookupInspectDeviceResponse,
@@ -21,11 +26,6 @@ from videoipath_automation_tool.apps.inspect.model.actions import (
 )
 from videoipath_automation_tool.apps.inspect.model.update_topology import InspectApiUpdateTopologyResponse
 from videoipath_automation_tool.apps.inspect.transaction import InspectTransaction
-from videoipath_automation_tool.utils.cross_app_errors import (
-    ApiCommitConflictError,
-    ApiCommitError,
-    ApiEntityNotFoundError,
-)
 
 from .conftest import load_fixture
 
@@ -88,7 +88,7 @@ def test_update_edge_applies_intent() -> None:
 
 def test_update_edge_missing_raises_not_found() -> None:
     api = FakeAPI()
-    with _txn(api) as tx, pytest.raises(ApiEntityNotFoundError):
+    with _txn(api) as tx, pytest.raises(InspectEntityNotFoundError):
         tx.update_edge(EDGE_ID, weight=42)
 
 
@@ -132,7 +132,7 @@ def test_update_edge_also_opposite_stages_reverse() -> None:
 def test_update_edge_also_opposite_missing_raises() -> None:
     api = FakeAPI()
     api.edges[EDGE_ID] = _edge_item()
-    with _txn(api) as tx, pytest.raises(ApiEntityNotFoundError):
+    with _txn(api) as tx, pytest.raises(InspectEntityNotFoundError):
         tx.update_edge(EDGE_ID, weight=7, also_opposite=True)
 
 
@@ -334,7 +334,7 @@ def test_rebase_rejects_vertex_intents_no_longer_supported() -> None:
     tx = _txn(api)
     tx.update_vertex(A_OUT, sdp_support=False)
     api.vertices[A_OUT] = _codec_out_vertex_data()
-    with pytest.raises(ApiCommitConflictError):
+    with pytest.raises(InspectCommitConflictError):
         tx.commit()
     with pytest.raises(InspectUnsupportedFieldError) as raised:
         tx.rebase()
@@ -422,7 +422,7 @@ def test_commit_failure_raises_commit_error() -> None:
     )
     with _txn(api) as tx:
         tx.remove("nonexistent-edge-id-xyz")
-        with pytest.raises(ApiCommitError) as exc:
+        with pytest.raises(InspectCommitError) as exc:
             tx.commit()
     assert "non-existent" in str(exc.value)
 
@@ -443,7 +443,7 @@ def test_conflict_detected_on_baseline_change() -> None:
     tx = _txn(api)
     tx.update_edge(EDGE_ID, weight=99)
     api.edges[EDGE_ID] = _edge_item(weight=5)  # concurrent out-of-band change
-    with pytest.raises(ApiCommitConflictError) as exc:
+    with pytest.raises(InspectCommitConflictError) as exc:
         tx.commit()
     conflict = exc.value.conflicts[0]
     assert conflict.entity_id == EDGE_ID
@@ -468,7 +468,7 @@ def test_conflict_when_entity_vanishes() -> None:
     tx = _txn(api)
     tx.update_edge(EDGE_ID, weight=7)
     api.edges.clear()  # removed out-of-band
-    with pytest.raises(ApiCommitConflictError) as exc:
+    with pytest.raises(InspectCommitConflictError) as exc:
         tx.commit()
     assert "__exists__" in exc.value.conflicts[0].field_diffs
 
@@ -479,7 +479,7 @@ def test_rebase_refetches_baseline() -> None:
     tx = _txn(api)
     tx.update_edge(EDGE_ID, weight=99)
     api.edges[EDGE_ID] = _edge_item(weight=5)
-    with pytest.raises(ApiCommitConflictError):
+    with pytest.raises(InspectCommitConflictError):
         tx.commit()
     tx.rebase()
     tx.commit()  # now baseline == server, no conflict
