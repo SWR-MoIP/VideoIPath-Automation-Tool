@@ -10,13 +10,13 @@ single device's domain memberships with a read → compare → write-only-on-cha
 This mirrors how an external source of truth (e.g. site/tenant data) drives domain management.
 
 Domains and resources are part of Settings > User and Access Control, so this example uses
-``app.preferences.uac``. On VideoIPath 2024, where the UI still has a separate Security app, use the
-equivalent ``app.security.domains`` / ``app.security.resources`` methods instead (deprecated on 2025+;
-see docs/architecture/uac-transactions.md for the mapping).
+``app.preferences.uac``. It works on VideoIPath 2024 too, where the UI still has a separate Security
+app; the equivalent ``app.security.domains`` / ``app.security.resources`` methods stay available there
+(deprecated on 2025+; see docs/architecture/uac-transactions.md for the mapping).
 
 Prerequisites
 -------------
-- A reachable VideoIPath server (2025 or later) and credentials with security-administration access.
+- A reachable VideoIPath server (2024 or later) and credentials with security-administration access.
 - A device named ``device-a`` in the inventory.
 
 Related examples
