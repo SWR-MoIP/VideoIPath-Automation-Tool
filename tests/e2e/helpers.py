@@ -31,10 +31,14 @@ E2E_PREFIX = "E2E-"
 E2E_TAG = "vipat-e2e"
 MOCK_DRIVER = "com.nevion.mock-0.1.0"
 
-# Catalog tags created via simple API requests for the Inspect tag tests. Leaf names are fixed;
-# the format tree root is resolved at runtime (see :func:`_e2e_format_tree_id`).
+# Catalog tags created via simple API requests for the Inspect tag tests. Leaf names are fixed.
+# 2025 keeps the catalog as trees (``config/tags/tagTrees``): a tag id is its ``~~``-joined path and
+# the leaves go under the server's format tree (see :func:`_e2e_format_tree_id`). From 2026 on it is
+# one flat list (``config/tags/tags``) of UUID-keyed tags that point to their ``parentId``: the leaves
+# go under an ``E2E-FORMAT`` root the suite owns. 2024 has neither.
 TEST_TAG_NAME = "E2E-VIDEO-TAG"
 MODULE_TEST_TAG_NAME = "E2E-MODULE-TAG"
+E2E_TAG_ROOT_NAME = "E2E-FORMAT"
 
 
 def unique_label(base: str) -> str:
@@ -284,8 +288,7 @@ def sweep_e2e_namespace(app: VideoIPathApp) -> None:
     run as well as an intentionally persisted build), plus ``E2E-`` profiles, security domains,
     multicast pools, and the e2e catalog tags.
     """
-    delete_test_tag(app)
-    delete_module_test_tag(app)
+    delete_e2e_catalog_tags(app)
 
     inventory_labels = app.inventory._inventory_api.fetch_devices_user_defined_labels_as_dict()
     inventory_ids = {i for i, label in inventory_labels.items() if (label or "").startswith(E2E_PREFIX)}
@@ -416,12 +419,7 @@ def delete_catalog_tag(app: VideoIPathApp, tag_id: str) -> None:
     name = parts[-1]
     if not catalog_tag_exists(app, path=path, name=name):
         return
-    _raw_request(
-        app,
-        "post",
-        "/rest/v2/actions/status/tags/forceDeleteTag",
-        {"header": {"id": 0}, "data": {"tagId": tag_id}},
-    )
+    _force_delete_tag(app, tag_id)
 
 
 def _e2e_format_tree_id(app: VideoIPathApp) -> str:
@@ -436,16 +434,6 @@ def _e2e_format_tree_id(app: VideoIPathApp) -> str:
             if tree_id:
                 return tree_id
     raise RuntimeError("No format tag tree found on the server.")
-
-
-def test_tag_id(app: VideoIPathApp) -> str:
-    """Full catalog id for the port/vertex E2E test tag under the resolved format tree."""
-    return f"{_e2e_format_tree_id(app)}~~{TEST_TAG_NAME}"
-
-
-def module_test_tag_id(app: VideoIPathApp) -> str:
-    """Full catalog id for the module E2E test tag under the resolved format tree."""
-    return f"{_e2e_format_tree_id(app)}~~{MODULE_TEST_TAG_NAME}"
 
 
 def _catalog_tag_ids_by_name(app: VideoIPathApp, name: str) -> list[str]:
@@ -468,37 +456,28 @@ def _catalog_tag_ids_by_name(app: VideoIPathApp, name: str) -> list[str]:
     return results
 
 
-def _delete_catalog_tags_by_name(app: VideoIPathApp, name: str) -> None:
-    for tag_id in _catalog_tag_ids_by_name(app, name):
-        delete_catalog_tag(app, tag_id)
+def create_test_tag(app: VideoIPathApp) -> str:
+    """Create the E2E port/vertex test video tag in the catalog (idempotent); return its tag id."""
+    return _ensure_e2e_tag(app, TEST_TAG_NAME)
 
 
-def create_test_tag(app: VideoIPathApp) -> None:
-    """Create the E2E port/vertex test video tag in the catalog (idempotent)."""
-    tree_id = _e2e_format_tree_id(app)
-    path = (tree_id,)
-    if catalog_tag_exists(app, path=path, name=TEST_TAG_NAME):
+def create_module_test_tag(app: VideoIPathApp) -> str:
+    """Create the E2E module test tag in the catalog (idempotent); return its tag id."""
+    return _ensure_e2e_tag(app, MODULE_TEST_TAG_NAME)
+
+
+def delete_e2e_catalog_tags(app: VideoIPathApp) -> None:
+    """Force-delete the e2e catalog tags and their bindings (on 2026+ every ``E2E-`` tag, root included)."""
+    flat = _flat_tags(app)
+    if flat is None:
+        for name in (TEST_TAG_NAME, MODULE_TEST_TAG_NAME):
+            for tag_id in _catalog_tag_ids_by_name(app, name):
+                delete_catalog_tag(app, tag_id)
         return
-    create_catalog_tag(app, path=path, name=TEST_TAG_NAME)
-
-
-def delete_test_tag(app: VideoIPathApp) -> None:
-    """Force-delete the port/vertex test tag (removes it and any port bindings) if it exists."""
-    _delete_catalog_tags_by_name(app, TEST_TAG_NAME)
-
-
-def create_module_test_tag(app: VideoIPathApp) -> None:
-    """Create the E2E module test tag in the catalog (idempotent)."""
-    tree_id = _e2e_format_tree_id(app)
-    path = (tree_id,)
-    if catalog_tag_exists(app, path=path, name=MODULE_TEST_TAG_NAME):
-        return
-    create_catalog_tag(app, path=path, name=MODULE_TEST_TAG_NAME)
-
-
-def delete_module_test_tag(app: VideoIPathApp) -> None:
-    """Force-delete the module test tag (removes it and any module bindings) if it exists."""
-    _delete_catalog_tags_by_name(app, MODULE_TEST_TAG_NAME)
+    e2e_tags = [tag for tag in flat if (tag.get("label") or "").startswith(E2E_PREFIX)]
+    # Children before roots: deleting a root first could take its children with it.
+    for tag in sorted(e2e_tags, key=lambda tag: tag.get("parentId") is None):
+        _force_delete_tag(app, tag["_id"])
 
 
 # --- Internal --------------------------------------------------------------------------------------
@@ -521,7 +500,10 @@ def _raw_request(app: VideoIPathApp, method: str, path: str, body: dict[str, Any
 
 
 def _tag_trees(app: VideoIPathApp) -> list[dict[str, Any]]:
-    trees = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tagTrees/**")
+    try:
+        trees = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tagTrees/**")
+    except ValueError:  # no tag trees on this version: 2024 has no tags config, 2026 no tagTrees
+        return []
     return trees.data["config"]["tags"]["tagTrees"].get("_items", [])
 
 
@@ -530,3 +512,50 @@ def _tag_category(app: VideoIPathApp, category: str) -> dict[str, Any] | None:
         if item.get("_id") == category:
             return item
     return None
+
+
+def _ensure_e2e_tag(app: VideoIPathApp, name: str) -> str:
+    """Create catalog tag ``name`` under the e2e format root unless it exists; return its tag id."""
+    flat = _flat_tags(app)
+    if flat is None:
+        path = (_e2e_format_tree_id(app),)
+        if not catalog_tag_exists(app, path=path, name=name):
+            create_catalog_tag(app, path=path, name=name)
+        return "~~".join((*path, name))
+    root_id = _flat_tag_id(flat, label=E2E_TAG_ROOT_NAME, parent_id=None) or _add_flat_tag(
+        app, type="format", label=E2E_TAG_ROOT_NAME, formatTagLinks={}
+    )
+    return _flat_tag_id(flat, label=name, parent_id=root_id) or _add_flat_tag(
+        app, type="tagTreeNode", label=name, parentId=root_id
+    )
+
+
+def _flat_tags(app: VideoIPathApp) -> list[dict[str, Any]] | None:
+    """The flat tag catalog of 2026+, or ``None`` on a server without one (2025 tag trees, 2024)."""
+    try:
+        tags = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tags/**")
+    except ValueError:
+        return None
+    return tags.data["config"]["tags"]["tags"].get("_items", [])
+
+
+def _flat_tag_id(tags: list[dict[str, Any]], *, label: str, parent_id: str | None) -> str | None:
+    return next((tag["_id"] for tag in tags if tag.get("label") == label and tag.get("parentId") == parent_id), None)
+
+
+def _add_flat_tag(app: VideoIPathApp, **fields: Any) -> str:
+    """Add one tag to the flat catalog (the server keeps the client-chosen UUID); return its id."""
+    tag_id = str(uuid4())
+    _raw_request(
+        app, "patch", "/rest/v2/data/config/tags/tags", {"actions": [{"_action": "add", "_id": tag_id, **fields}]}
+    )
+    return tag_id
+
+
+def _force_delete_tag(app: VideoIPathApp, tag_id: str) -> None:
+    _raw_request(
+        app,
+        "post",
+        "/rest/v2/actions/status/tags/forceDeleteTag",
+        {"header": {"id": 0}, "data": {"tagId": tag_id}},
+    )

@@ -83,7 +83,10 @@ def _gate_topology_and_inspect_e2e(request: pytest.FixtureRequest, app: VideoIPa
             "Use InspectApp (app.inspect) instead."
         )
     if is_inspect and major < _INSPECT_MIN_MAJOR:
-        pytest.skip(f"Inspect e2e skipped on VideoIPath {version} (major < {_INSPECT_MIN_MAJOR}).")
+        pytest.skip(
+            f"Inspect e2e skipped on VideoIPath {version}: InspectApp is verified from {_INSPECT_MIN_MAJOR} on "
+            "(use TopologyApp on earlier versions)."
+        )
 
 
 @pytest.fixture(scope="session", autouse=True)

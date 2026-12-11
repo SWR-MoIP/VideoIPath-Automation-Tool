@@ -1651,8 +1651,14 @@ Failure modes (verified 2025.4.9):
 | Apply gate | `false` | `true` | `remove: ["unknown-id"]` → *Cannot remove non-existent object* |
 | Bad edge reference | `false` | `true` | `replaceEdges` with non-existent `fromId` |
 
-- **No partial apply**: mixing a valid `replaceEdges` with an invalid `remove`
-  in one commit fails entirely (`items: []`) — reject-before-apply.
+- **Unknown remove ids are version-dependent**: the apply-gate row above holds
+  for 2025.4.9 only. 2025.4.27 and 2026.4.2 accept the commit and report
+  `items[].res.msg: ["Ignored remove operation"]` with `ok: true`. A
+  non-existent `fromId` in `replaceEdges` is rejected on all three versions
+  (*Cannot create edge/transform … with non-existent 'from' vertex …*).
+- **No partial apply**: mixing a valid `replaceEdges` with an invalid one
+  in one commit fails entirely (`items: []`) — reject-before-apply (2025.4.9
+  with an invalid `remove`; 2025.4.27 and 2026.4.2 with a non-existent `fromId`).
 - **`force: true` does not bypass apply-gate errors** (`res.ok` stays `false`
   for non-existent remove keys).
 - **`replaceDevices` takes the edit form, not the persisted element**
