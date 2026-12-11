@@ -10,13 +10,6 @@ from videoipath_automation_tool.apps.preferences.uac.model.common import (
 )
 
 
-class UacApiDomain(UacApiBaseModel):
-    id: str = Field(alias="_id")
-    revision: str = Field(alias="_rev")
-    vid: str | None = Field(default=None, alias="_vid")
-    description: UacDescription = Field(default_factory=UacDescription, alias="desc")
-
-
 class UacApiRole(UacApiBaseModel):
     id: str = Field(alias="_id")
     revision: str = Field(alias="_rev")
@@ -61,12 +54,6 @@ class UacApiPasswordPolicy(UacApiBaseModel):
     special_char: bool = Field(default=False, alias="specialChar")
 
 
-class UacApiDomainWrite(UacApiBaseModel):
-    id: str | None = Field(default=None, alias="_id")
-    revision: str | None = Field(default=None, alias="_rev")
-    description: UacDescription = Field(alias="desc")
-
-
 class UacApiRoleWrite(UacApiBaseModel):
     id: str | None = Field(default=None, alias="_id")
     revision: str | None = Field(default=None, alias="_rev")
@@ -86,8 +73,6 @@ class UacApiPermissionTemplateWrite(UacApiBaseModel):
 
 
 __all__ = [
-    "UacApiDomain",
-    "UacApiDomainWrite",
     "UacApiLdapServer",
     "UacApiPasswordPolicy",
     "UacApiPermissionTemplate",

@@ -3,10 +3,9 @@ from videoipath_automation_tool.apps.preferences.uac.model.records import *
 from videoipath_automation_tool.apps.preferences.uac.model.users import *
 
 __all__ = [
+    "UacAction",
     "UacAdhocPermissions",
     "UacApiBaseModel",
-    "UacApiDomain",
-    "UacApiDomainWrite",
     "UacApiLdapServer",
     "UacApiPasswordPolicy",
     "UacApiPermissionTemplate",
@@ -20,6 +19,7 @@ __all__ = [
     "UacAuthState",
     "UacDescription",
     "UacDomainPermissions",
+    "UacKind",
     "UacLdapSelection",
     "UacPermissionAssignment",
     "UacPermissionRule",

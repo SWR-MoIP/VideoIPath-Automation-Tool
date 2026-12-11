@@ -14,6 +14,10 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 _STAGED_MISSING = object()
 
+# Editable UAC entity kinds (security domains are owned by the Security app, not by UAC).
+UacKind = Literal["user", "role", "permission_template"]
+UacAction = Literal["add", "update", "remove"]
+
 
 class UacApiBaseModel(ApiBaseModel):
     """Base for UAC wire models."""
@@ -26,7 +30,7 @@ class UacEditableModel(InternalModel, ABC):
 
     @property
     @abstractmethod
-    def _edit_kind(self) -> Literal["user", "domain", "role", "permission_template"]:
+    def _edit_kind(self) -> UacKind:
         """Snapshot staging namespace for this entity."""
 
     def _stage(self, field: str, value: Any) -> None:
@@ -98,10 +102,12 @@ UacUserPermissions = UacAdhocPermissions | UacTemplatePermissions
 
 
 __all__ = [
+    "UacAction",
     "UacAdhocPermissions",
     "UacApiBaseModel",
     "UacDescription",
     "UacDomainPermissions",
+    "UacKind",
     "UacPermissionAssignment",
     "UacPermissionRule",
     "UacRolePermissions",

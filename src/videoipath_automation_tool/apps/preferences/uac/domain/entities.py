@@ -5,7 +5,6 @@ from typing import Any, Literal
 from pydantic import Field
 
 from videoipath_automation_tool.apps.preferences.uac.model import (
-    UacApiDomain,
     UacApiLdapServer,
     UacApiPasswordPolicy,
     UacApiPermissionTemplate,
@@ -186,50 +185,6 @@ class UacUser(UacEditableModel):
     __str__ = __repr__
 
 
-class UacDomain(UacEditableModel):
-    """Editable security-domain view."""
-
-    snapshot: UacSnapshot = Field(exclude=True, repr=False)
-    id: str
-
-    @property
-    def _edit_kind(self) -> Literal["domain"]:
-        return "domain"
-
-    @property
-    def record(self) -> UacApiDomain:
-        return self.snapshot.get_domain_record(self.id)
-
-    @property
-    def revision(self) -> str:
-        return self.record.revision
-
-    @property
-    def descriptor(self) -> UacDescription:
-        return self.record.description
-
-    @property
-    def name(self) -> str:
-        return self._staged_or("name", lambda: self.descriptor.label)
-
-    @name.setter
-    def name(self, value: str) -> None:
-        self._stage("name", value)
-
-    @property
-    def description(self) -> str:
-        return self._staged_or("description", lambda: self.descriptor.description)
-
-    @description.setter
-    def description(self, value: str) -> None:
-        self._stage("description", value)
-
-    def __repr__(self) -> str:
-        return format_repr(self, id=self.id, name=self.name)
-
-    __str__ = __repr__
-
-
 class UacRole(UacEditableModel):
     """Editable domain-role view."""
 
@@ -388,7 +343,6 @@ class UacPasswordPolicy(UacApiPasswordPolicy):
 
 
 __all__ = [
-    "UacDomain",
     "UacLdapServer",
     "UacPasswordPolicy",
     "UacPermissionTemplate",

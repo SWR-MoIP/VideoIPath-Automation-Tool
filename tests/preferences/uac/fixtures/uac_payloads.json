@@ -64,25 +64,6 @@
       }
     }
   },
-  "domains": {
-    "config": {
-      "domainman": {
-        "domains": {
-          "_items": [
-            {
-              "_id": "grp:domain-a",
-              "_rev": "2-00000000-0000-4000-8000-000000000003",
-              "_vid": "grp:domain-a",
-              "desc": {
-                "label": "Site A",
-                "desc": "Synthetic domain"
-              }
-            }
-          ]
-        }
-      }
-    }
-  },
   "roles": {
     "config": {
       "security": {

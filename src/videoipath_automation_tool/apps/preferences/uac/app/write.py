@@ -1,19 +1,18 @@
-"""User-facing UAC writes with domain-object edits, auto-commit, and explicit transactions."""
+"""User-facing UAC writes: setter edits via ``update()``, single auto-committed changes, transactions.
+
+Every method here opens a transaction, stages one change and commits it, so they all share the
+commit semantics of :class:`UacTransaction`: :class:`UacCommitConflictError` when the entity changed
+on the server since it was read (nothing written), :class:`UacCommitError` when a write failed.
+"""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Protocol
 
 from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
-from videoipath_automation_tool.apps.preferences.uac.domain import (
-    UacDomain,
-    UacPermissionTemplate,
-    UacRole,
-    UacUser,
-)
-from videoipath_automation_tool.apps.preferences.uac.errors import UacRequestError
+from videoipath_automation_tool.apps.preferences.uac.domain import UacPermissionTemplate, UacRole, UacUser
 from videoipath_automation_tool.apps.preferences.uac.model import (
     UacAuthMethod,
     UacDomainPermissions,
@@ -22,13 +21,9 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacUserPermissions,
 )
 from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSnapshot
-from videoipath_automation_tool.apps.preferences.uac.transaction import (
-    UacCommitResult,
-    UacOperationResult,
-    UacTransaction,
-    _is_single_editable,
-    _stage_editable,
-)
+from videoipath_automation_tool.apps.preferences.uac.transaction import UacCommitResult, UacTransaction
+
+Editable = UacUser | UacRole | UacPermissionTemplate
 
 
 class _HasUacWriteState(Protocol):
@@ -38,6 +33,8 @@ class _HasUacWriteState(Protocol):
 
     def _get_snapshot(self) -> UacSnapshot: ...
 
+    def transaction(self) -> UacTransaction: ...
+
 
 class UacWriteMixin:
     _uac_api: UacAPI
@@ -45,33 +42,20 @@ class UacWriteMixin:
     _logger: logging.Logger
 
     def transaction(self: _HasUacWriteState) -> UacTransaction:
-        """Open a staged, non-atomic UAC unit of work."""
+        """Open a staged UAC unit of work bound to the app's snapshot."""
         return UacTransaction(self._uac_api, self._get_snapshot(), logger=self._logger)
 
-    def update(
-        self: _HasUacWriteState,
-        obj: Any | Sequence[Any],
-    ) -> UacCommitResult:
-        """Flush pending setter edits through a new auto-committed transaction.
+    def update(self: _HasUacWriteState, obj: Editable | Sequence[Editable]) -> UacCommitResult:
+        """Commit pending setter edits of users, roles or permission templates.
 
-        Accepts a UAC user, domain, role, permission template, or a sequence of those
-        objects. Use :meth:`transaction` with ``transaction.update(...)`` for batched
-        operations.
+        Unapplied edits stay on the objects (after a conflict or failure), so ``update()`` can be
+        called again once the cause is fixed. For batched changes use :meth:`transaction`.
         """
-        objects = list(obj) if isinstance(obj, Sequence) and not _is_single_editable(obj) else [obj]
-        if not objects:
-            raise ValueError("Nothing to update.")
-
         transaction = self.transaction()
-        flushed: list[tuple[str, str]] = []
-        for item in objects:
-            flushed.extend(_stage_editable(transaction, item))
-        if not flushed and len(transaction) == 0:
+        transaction.update(obj)
+        if not len(transaction):
             raise ValueError("No pending edits to flush.")
-
-        result = transaction.commit()
-        _raise_failure(result)
-        return result
+        return transaction.commit()
 
     # --- Users ---
 
@@ -93,26 +77,24 @@ class UacWriteMixin:
         ldap_servers: UacLdapSelection | None = None,
         permissions: UacUserPermissions | None = None,
     ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.create_user(
-                name,
-                password=password,
-                active=active,
-                auth_method=auth_method,
-                description=description,
-                email=email,
-                full_name=full_name,
-                home_domain=home_domain,
-                is_admin=is_admin,
-                no_session=no_session,
-                organization=organization,
-                phone=phone,
-                ldap_servers=ldap_servers,
-                permissions=permissions,
-            )
-            result = transaction.commit()
-        _raise_failure(result)
-        return result
+        """Create a user. A local user (the default ``auth_method``) needs a ``password``."""
+        transaction = self.transaction().create_user(
+            name,
+            password=password,
+            active=active,
+            auth_method=auth_method,
+            description=description,
+            email=email,
+            full_name=full_name,
+            home_domain=home_domain,
+            is_admin=is_admin,
+            no_session=no_session,
+            organization=organization,
+            phone=phone,
+            ldap_servers=ldap_servers,
+            permissions=permissions,
+        )
+        return transaction.commit()
 
     def update_user(
         self: _HasUacWriteState,
@@ -133,73 +115,26 @@ class UacWriteMixin:
         permissions: UacUserPermissions | None = None,
         check_conflicts: bool = True,
     ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.update_user(
-                user,
-                active=active,
-                auth_method=auth_method,
-                description=description,
-                email=email,
-                full_name=full_name,
-                home_domain=home_domain,
-                is_admin=is_admin,
-                no_session=no_session,
-                organization=organization,
-                phone=phone,
-                ldap_servers=ldap_servers,
-                password=password,
-                permissions=permissions,
-            )
-            result = transaction.commit(check_conflicts=check_conflicts)
-        _raise_failure(result)
-        return result
+        transaction = self.transaction().update_user(
+            user,
+            active=active,
+            auth_method=auth_method,
+            description=description,
+            email=email,
+            full_name=full_name,
+            home_domain=home_domain,
+            is_admin=is_admin,
+            no_session=no_session,
+            organization=organization,
+            phone=phone,
+            ldap_servers=ldap_servers,
+            password=password,
+            permissions=permissions,
+        )
+        return transaction.commit(check_conflicts=check_conflicts)
 
-    def delete_user(
-        self: _HasUacWriteState,
-        user: UacUser | str,
-        *,
-        check_conflicts: bool = True,
-    ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.delete_user(user)
-            result = transaction.commit(check_conflicts=check_conflicts)
-        _raise_failure(result)
-        return result
-
-    # --- Domains ---
-
-    def create_domain(self: _HasUacWriteState, name: str, description: str = "") -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.create_domain(name, description)
-            result = transaction.commit()
-        _raise_failure(result)
-        return result
-
-    def update_domain(
-        self: _HasUacWriteState,
-        domain: UacDomain | str,
-        *,
-        name: str | None = None,
-        description: str | None = None,
-        check_conflicts: bool = True,
-    ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.update_domain(domain, name=name, description=description)
-            result = transaction.commit(check_conflicts=check_conflicts)
-        _raise_failure(result)
-        return result
-
-    def delete_domain(
-        self: _HasUacWriteState,
-        domain: UacDomain | str,
-        *,
-        check_conflicts: bool = True,
-    ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.delete_domain(domain)
-            result = transaction.commit(check_conflicts=check_conflicts)
-        _raise_failure(result)
-        return result
+    def delete_user(self: _HasUacWriteState, user: UacUser | str, *, check_conflicts: bool = True) -> UacCommitResult:
+        return self.transaction().delete_user(user).commit(check_conflicts=check_conflicts)
 
     # --- Roles ---
 
@@ -211,16 +146,13 @@ class UacWriteMixin:
         permissions: UacRolePermissions | None = None,
         role_type: str = "domainRole",
     ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.create_role(
-                name,
-                description=description,
-                permissions=permissions,
-                role_type=role_type,
-            )
-            result = transaction.commit()
-        _raise_failure(result)
-        return result
+        transaction = self.transaction().create_role(
+            name,
+            description=description,
+            permissions=permissions,
+            role_type=role_type,
+        )
+        return transaction.commit()
 
     def update_role(
         self: _HasUacWriteState,
@@ -232,29 +164,17 @@ class UacWriteMixin:
         role_type: str | None = None,
         check_conflicts: bool = True,
     ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.update_role(
-                role,
-                name=name,
-                description=description,
-                permissions=permissions,
-                role_type=role_type,
-            )
-            result = transaction.commit(check_conflicts=check_conflicts)
-        _raise_failure(result)
-        return result
+        transaction = self.transaction().update_role(
+            role,
+            name=name,
+            description=description,
+            permissions=permissions,
+            role_type=role_type,
+        )
+        return transaction.commit(check_conflicts=check_conflicts)
 
-    def delete_role(
-        self: _HasUacWriteState,
-        role: UacRole | str,
-        *,
-        check_conflicts: bool = True,
-    ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.delete_role(role)
-            result = transaction.commit(check_conflicts=check_conflicts)
-        _raise_failure(result)
-        return result
+    def delete_role(self: _HasUacWriteState, role: UacRole | str, *, check_conflicts: bool = True) -> UacCommitResult:
+        return self.transaction().delete_role(role).commit(check_conflicts=check_conflicts)
 
     # --- Permission templates ---
 
@@ -265,11 +185,12 @@ class UacWriteMixin:
         description: str = "",
         permissions: UacDomainPermissions | None = None,
     ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.create_permission_template(name, description=description, permissions=permissions)
-            result = transaction.commit()
-        _raise_failure(result)
-        return result
+        transaction = self.transaction().create_permission_template(
+            name,
+            description=description,
+            permissions=permissions,
+        )
+        return transaction.commit()
 
     def update_permission_template(
         self: _HasUacWriteState,
@@ -280,16 +201,13 @@ class UacWriteMixin:
         permissions: UacDomainPermissions | None = None,
         check_conflicts: bool = True,
     ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.update_permission_template(
-                template,
-                name=name,
-                description=description,
-                permissions=permissions,
-            )
-            result = transaction.commit(check_conflicts=check_conflicts)
-        _raise_failure(result)
-        return result
+        transaction = self.transaction().update_permission_template(
+            template,
+            name=name,
+            description=description,
+            permissions=permissions,
+        )
+        return transaction.commit(check_conflicts=check_conflicts)
 
     def delete_permission_template(
         self: _HasUacWriteState,
@@ -297,22 +215,7 @@ class UacWriteMixin:
         *,
         check_conflicts: bool = True,
     ) -> UacCommitResult:
-        with self.transaction() as transaction:
-            transaction.delete_permission_template(template)
-            result = transaction.commit(check_conflicts=check_conflicts)
-        _raise_failure(result)
-        return result
-
-
-def _raise_failure(result: UacCommitResult) -> UacOperationResult:
-    if result.failed:
-        failure = result.failed[0]
-        if failure.error is not None:
-            raise failure.error
-        raise UacRequestError(failure.message or "UAC operation failed.")
-    if not result.applied:
-        raise UacRequestError("UAC transaction returned no applied operation.")
-    return result.applied[0]
+        return self.transaction().delete_permission_template(template).commit(check_conflicts=check_conflicts)
 
 
 __all__ = ["UacWriteMixin"]

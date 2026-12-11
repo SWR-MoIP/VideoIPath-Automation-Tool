@@ -7,7 +7,6 @@ from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSection,
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.preferences.uac.domain import (
-        UacDomain,
         UacLdapServer,
         UacPasswordPolicy,
         UacPermissionTemplate,
@@ -25,9 +24,14 @@ class UacReadMixin:
     _uac_api: UacAPI
     _snapshot: UacSnapshot | None
 
-    def refresh(self: _HasUacReadState, section: UacSection | None = None) -> None:
-        """Refresh a loaded UAC section, or all sections that have already been loaded."""
-        self._get_snapshot().refresh(section)
+    def refresh(self: _HasUacReadState, section: UacSection | None = None, *, discard_pending: bool = False) -> None:
+        """Reload one UAC section, or every section loaded so far.
+
+        Raises:
+            UacPendingEditsError: setter edits are pending for the refreshed section(s). Commit them
+                with :meth:`update`, or pass ``discard_pending=True`` to drop them.
+        """
+        self._get_snapshot().refresh(section, discard_pending=discard_pending)
 
     @property
     def users(self: _HasUacReadState) -> list[UacUser]:
@@ -41,19 +45,6 @@ class UacReadMixin:
 
     def find_user_by_name(self: _HasUacReadState, name: str) -> UacUser | None:
         return self._get_snapshot().find_user_by_name(name)
-
-    @property
-    def domains(self: _HasUacReadState) -> list[UacDomain]:
-        return self.get_domains()
-
-    def get_domains(self: _HasUacReadState) -> list[UacDomain]:
-        return self._get_snapshot().get_domains()
-
-    def get_domain(self: _HasUacReadState, domain_id: str) -> UacDomain | None:
-        return self._get_snapshot().get_domain(domain_id)
-
-    def find_domain_by_name(self: _HasUacReadState, name: str) -> UacDomain | None:
-        return self._get_snapshot().find_domain_by_name(name)
 
     @property
     def roles(self: _HasUacReadState) -> list[UacRole]:
