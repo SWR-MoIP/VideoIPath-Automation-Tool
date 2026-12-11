@@ -548,7 +548,10 @@ def _raw_request(app: VideoIPathApp, method: str, path: str, body: dict[str, Any
 
 
 def _tag_trees(app: VideoIPathApp) -> list[dict[str, Any]]:
-    trees = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tagTrees/**")
+    try:
+        trees = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tagTrees/**")
+    except ValueError:  # no tag trees on this version: 2024 has no tags config, 2026 no tagTrees
+        return []
     return trees.data["config"]["tags"]["tagTrees"].get("_items", [])
 
 

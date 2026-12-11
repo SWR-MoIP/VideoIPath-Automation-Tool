@@ -2,7 +2,7 @@
 
 Every entity this suite creates has a unique ``E2E-`` name and is removed by the test itself; the
 session-start sweep removes leftovers of an aborted run. Existing users, roles, templates and
-domains are only read, never changed; memberships are only set on ``topology_builder`` devices.
+domains are only read, never changed; memberships are only set on ``inventory_device`` devices.
 
 Run with::
 
@@ -19,13 +19,16 @@ from videoipath_automation_tool.apps.preferences.uac import (
     UacCommitConflictError,
     UacCommitError,
     UacDomainPermissions,
+    UacInvalidPermissionsError,
     UacPermissionAssignment,
+    UacPermissionRule,
+    UacRolePermissions,
     UacTemplatePermissions,
 )
 from videoipath_automation_tool.apps.videoipath_app import VideoIPathApp
 from videoipath_automation_tool.connector.models.request_rest_v2 import Action, RequestV2Patch
 
-from ..helpers import TopologyBuilder, unique_name
+from ..helpers import unique_name
 
 pytestmark = pytest.mark.e2e
 
@@ -71,6 +74,41 @@ def test_role_and_template_round_trip(app: VideoIPathApp) -> None:
         transaction.commit()
     assert uac.get_permission_template(template_id) is None
     assert uac.get_role(role_id) is None
+
+
+def test_role_permissions_follow_the_server_catalog(app: VideoIPathApp) -> None:
+    """Resource types differ between VideoIPath versions; the server drops unknown ones silently.
+
+    UAC reads the catalog from the server and checks permissions against it before writing.
+    """
+    uac = app.preferences.uac
+    uac.refresh("resource_types")
+    types = {resource_type.id: resource_type for resource_type in uac.resource_types}
+    assert {type_id for role in uac.roles for type_id in role.permissions.by_resource_type} <= set(types)
+
+    domain_type = next(t for t in types.values() if t.role_type == "domainRole" and "read" in t.verbs)
+    global_type = next(t for t in types.values() if t.role_type == "globalRole")
+    granted = UacRolePermissions(byResourceType={domain_type.id: UacPermissionRule(verbs=list(domain_type.verbs))})
+    role_id = uac.create_role(unique_name("role"), permissions=granted).created_ids[0]
+    role = uac.get_role(role_id)
+    assert role is not None
+    try:
+        assert set(role.permissions.by_resource_type[domain_type.id].verbs) == set(domain_type.verbs)
+
+        unknown = UacRolePermissions(byResourceType={"E2EnoSuchType": UacPermissionRule(verbs=["read"])})
+        with pytest.raises(UacInvalidPermissionsError, match="not a resource type"):
+            uac.update_role(role, permissions=unknown)
+        wrong_role_type = UacRolePermissions(byResourceType={global_type.id: UacPermissionRule(verbs=["read"])})
+        with pytest.raises(UacInvalidPermissionsError, match="only a globalRole"):
+            uac.update_role(role, permissions=wrong_role_type)
+        missing_role = UacDomainPermissions(home=UacPermissionAssignment(roleIds=["E2E-no-such-role"]))
+        with pytest.raises(UacInvalidPermissionsError, match="role 'E2E-no-such-role' does not exist"):
+            uac.create_permission_template(unique_name("template"), permissions=missing_role)
+
+        uac.refresh("roles")
+        assert set(role.permissions.by_resource_type) == {domain_type.id}  # nothing was written
+    finally:
+        uac.delete_role(role, check_conflicts=False)
 
 
 def test_user_round_trip_with_conflict_and_rebase(app: VideoIPathApp) -> None:
@@ -122,9 +160,9 @@ def test_partial_commit_reports_applied_and_failed_operations(app: VideoIPathApp
             uac.delete_role(created, check_conflicts=False)
 
 
-def test_domain_and_resource_round_trip(app: VideoIPathApp, topology_builder: TopologyBuilder) -> None:
+def test_domain_and_resource_round_trip(app: VideoIPathApp, inventory_device: str) -> None:
     """What SecurityApp does on 2024, through UAC: create a domain, assign it, unassign + delete it."""
-    (device_id,) = topology_builder.add_devices([("UAC-A", 2)])
+    device_id = inventory_device
     uac = app.preferences.uac
     domain_name = unique_name("domain")
 
@@ -163,10 +201,8 @@ def test_domain_and_resource_round_trip(app: VideoIPathApp, topology_builder: To
     assert uac.get_domain(domain_id) is None
 
 
-def test_resource_membership_created_elsewhere_is_a_conflict(
-    app: VideoIPathApp, topology_builder: TopologyBuilder
-) -> None:
-    (device_id,) = topology_builder.add_devices([("UAC-B", 2)])
+def test_resource_membership_created_elsewhere_is_a_conflict(app: VideoIPathApp, inventory_device: str) -> None:
+    device_id = inventory_device
     uac = app.preferences.uac
     uac.refresh(discard_pending=True)
     resource = uac.get_resource("device", device_id)
