@@ -637,6 +637,9 @@ class FakeAPI:
         self.update_calls.append(delta)
         return self.update_response
 
+    def get_virtual_devices(self) -> list[Any]:
+        return []
+
 
 class FakeSnapshot:
     def __init__(self) -> None:

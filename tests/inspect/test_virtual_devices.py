@@ -205,7 +205,43 @@ def test_remove_device_from_topology_uses_update_topology_for_virtual(
     assert result.ok is True
     assert len(api.update_calls) == 1
     assert api.update_calls[0].remove == ["virtual.1"]
+    assert api.virtual_definition_reads == 1
     assert api.virtual_instance_calls == []
+
+
+def test_remove_virtual_device_also_removes_a_definition_the_server_kept(
+    load: Callable[[str], dict[str, Any]],
+) -> None:
+    """Now and then the server keeps the virtualDevices definition of a removed node; commit removes it."""
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1", "virtual.2"])
+    app = _WriteApp(api)
+    result = app.remove_device_from_topology("virtual.1")
+    assert result.ok is True
+    assert len(api.virtual_instance_calls) == 1
+    assert api.virtual_instance_calls[0].remove == ["virtual.1"]
+    assert api.virtual_instance_calls[0].add == []
+
+
+def test_remove_physical_device_does_not_read_virtual_definitions(
+    load: Callable[[str], dict[str, Any]],
+) -> None:
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1"])
+    app = _WriteApp(api)
+    app.remove_device_from_topology("device5")
+    assert api.virtual_definition_reads == 0
+    assert api.virtual_instance_calls == []
+
+
+def test_failed_definition_cleanup_is_logged_not_raised(
+    load: Callable[[str], dict[str, Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The topology removal has committed, so a rejected definition cleanup only warns."""
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1"], cleanup_msg=["boom"])
+    app = _WriteApp(api)
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = app.remove_device_from_topology("virtual.1")
+    assert result.ok is True
+    assert "removing their definition failed: boom" in caplog.text
 
 
 def test_transaction_remove_virtual_and_physical_uses_update_topology(
@@ -433,18 +469,45 @@ class _App(InspectActionsMixin):
 
 
 class _FakeWriteAPI:
-    def __init__(self, topology_response: dict[str, Any]) -> None:
+    """Topology writes plus the virtualDevices definitions (``virtual_definitions``: ids the server still lists)."""
+
+    def __init__(
+        self,
+        topology_response: dict[str, Any],
+        *,
+        virtual_definitions: list[str] | None = None,
+        cleanup_msg: list[str] | None = None,
+    ) -> None:
         self.update_response = InspectApiUpdateTopologyResponse.model_validate(topology_response)
         self.update_calls: list[Any] = []
-        self.virtual_instance_calls: list[Any] = []
+        self.virtual_definitions = list(virtual_definitions or [])
+        self.virtual_definition_reads = 0
+        self.virtual_instance_calls: list[InspectApiUpdateVirtualInstancesData] = []
+        self._cleanup_msg = cleanup_msg or []
 
     def update_topology(self, delta: Any) -> InspectApiUpdateTopologyResponse:
         self.update_calls.append(delta)
         return self.update_response
 
-    def update_virtual_instances(self, data: Any) -> Any:
+    def get_virtual_devices(self) -> list[InspectApiVirtualDeviceInstance]:
+        self.virtual_definition_reads += 1
+        return [InspectApiVirtualDeviceInstance(_id=device_id) for device_id in self.virtual_definitions]
+
+    def update_virtual_instances(
+        self, data: InspectApiUpdateVirtualInstancesData
+    ) -> InspectApiUpdateVirtualInstancesResponse:
         self.virtual_instance_calls.append(data)
-        raise AssertionError("updateVirtualInstances must not be used for virtual device removal")
+        ok = not self._cleanup_msg
+        return InspectApiUpdateVirtualInstancesResponse.model_validate(
+            {
+                "data": {
+                    "addedDeviceLabels": {},
+                    "res": {"msg": self._cleanup_msg, "ok": ok},
+                    "validation": {"createIds": [], "details": {}, "result": {"msg": [], "ok": True}},
+                },
+                "header": _ok_header().model_dump(),
+            }
+        )
 
 
 class _WriteApp(InspectWriteMixin):

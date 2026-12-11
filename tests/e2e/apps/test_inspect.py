@@ -569,3 +569,19 @@ def test_create_virtual_device(app: VideoIPathApp, e2e_map_origins) -> None:
     assert loaded.label == label
     assert loaded.coordinates is not None
     assert loaded.coordinates["x"] == x and loaded.coordinates["y"] == y
+
+
+def test_remove_virtual_device(app: VideoIPathApp) -> None:
+    """Removing a virtual device drops its topology node and its ``virtualDevices`` definition."""
+    templates = {template.id for template in app.inspect.list_port_templates()}
+    if not {"ip_in", "ip_out"} <= templates:
+        pytest.skip("Port templates ip_in/ip_out not available on this server.")
+    device = app.inspect.create_virtual_device(VirtualDeviceSpec.from_ports(("ip_in", 1), ("ip_out", 1)))
+    device.label = unique_label("VIRTUAL-RM")
+    app.inspect.update(device)  # labelled first, so the next sweep catches it if removal fails
+
+    assert app.inspect.remove_device_from_topology(device.id).ok is True
+    app.inspect.refresh()
+    assert app.inspect.get_device(device.id) is None
+    definitions = {definition.id for definition in app.inspect._inspect_api.get_virtual_devices()}
+    assert device.id not in definitions

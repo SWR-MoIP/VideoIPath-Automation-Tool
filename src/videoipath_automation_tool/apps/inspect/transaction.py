@@ -71,6 +71,7 @@ from videoipath_automation_tool.apps.inspect.model.update_topology import (
     InspectApiUpdateTopologyData,
     InspectApiUpdateTopologyResponse,
 )
+from videoipath_automation_tool.apps.inspect.model.virtual import InspectApiUpdateVirtualInstancesData
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.api import InspectAPI
@@ -557,6 +558,8 @@ class InspectTransaction:
 
         Topology entries go through ``updateTopology``. Module tag intents are applied
         afterward via ``assignTag`` / ``unassignTag`` (not one atomic server transaction).
+        A removed virtual device whose ``virtualDevices`` definition the server kept is
+        then removed via ``updateVirtualInstances`` as well.
 
         Raises:
             InspectCommitConflictError: a staged entity changed on the server since staging.
@@ -581,6 +584,7 @@ class InspectTransaction:
             if not response.committed:
                 raise InspectCommitError(response)
             created_ids = list(response.data.validation.createIds)
+            self._remove_leftover_virtual_definitions(topology_entries)
 
         if module_entries:
             self._commit_module_tags(module_entries)
@@ -856,6 +860,32 @@ class InspectTransaction:
         for tag_id, element_ids in to_unassign.items():
             _raise_if_tag_action_failed("unassignTag", tag_id, self._api.unassign_tag(tag_id, element_ids))
 
+    def _remove_leftover_virtual_definitions(self, entries: list[_Staged]) -> None:
+        """Remove the ``virtualDevices`` definitions of removed virtual devices that the server kept.
+
+        The server drops a virtual device's definition together with its topology node, but now and
+        then keeps it (seen on 2025.4.27 and 2026.4.2): an orphan that no topology view lists. The
+        topology removal has committed by now, so a failed cleanup is logged, not raised.
+        """
+        removed = {
+            e.entity_id for e in entries if e.remove and e.kind == _DEVICE and _is_virtual_device_id(e.entity_id)
+        }
+        if not removed:
+            return
+        leftover = sorted(d.id for d in self._api.get_virtual_devices() if d.id in removed)
+        if not leftover:
+            return
+        response = self._api.update_virtual_instances(InspectApiUpdateVirtualInstancesData(remove=leftover))
+        if response.header.ok and response.data.res.ok and response.data.validation.result.ok:
+            self._logger.debug("Removed virtual device definition(s) the server kept: %s", leftover)
+            return
+        messages = [*response.header.msg, *response.data.res.msg, *response.data.validation.result.msg]
+        self._logger.warning(
+            "Virtual device(s) %s left the topology, but removing their definition failed: %s",
+            leftover,
+            "; ".join(str(m) for m in messages if m) or "rejected by the server",
+        )
+
     def _module_local_tags(self, module_id: str) -> list[str]:
         """Current local (or effective) tags for ``module_id`` from the bound snapshot."""
         assert self._snapshot is not None
@@ -1092,11 +1122,15 @@ def _entity_kind(entity_id: str) -> str:
     if "." not in entity_id:
         return _DEVICE
     # ``virtual.N`` is a device id (dotted); ``virtual.N.module.vertex`` is a vertex.
-    if entity_id.startswith("virtual."):
-        parts = entity_id.split(".")
-        if len(parts) == 2 and parts[1].isdigit():
-            return _DEVICE
+    if _is_virtual_device_id(entity_id):
+        return _DEVICE
     return _VERTEX
+
+
+def _is_virtual_device_id(entity_id: str) -> bool:
+    """Whether ``entity_id`` is a virtual device id (``virtual.N``)."""
+    prefix, _, number = entity_id.partition(".")
+    return prefix == "virtual" and number.isdigit()
 
 
 def _reverse_vertex(vertex_id: str) -> str:
