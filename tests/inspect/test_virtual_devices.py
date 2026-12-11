@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from videoipath_automation_tool.apps.inspect.api import InspectAPI
+from videoipath_automation_tool.apps.inspect.app import actions as actions_module
 from videoipath_automation_tool.apps.inspect.app.actions import InspectActionsMixin
 from videoipath_automation_tool.apps.inspect.app.write import InspectWriteMixin
 from videoipath_automation_tool.apps.inspect.domain.device import InspectDevice, VirtualDeviceSpec
@@ -30,6 +31,7 @@ from videoipath_automation_tool.apps.inspect.model.virtual import (
     InspectApiUpdateVirtualInstancesData,
     InspectApiUpdateVirtualInstancesResponse,
     InspectApiUpdateVirtualTemplatesData,
+    InspectApiVirtualDeviceBlueprintWriteBody,
     InspectApiVirtualDeviceInstance,
     InspectApiVirtualTemplateItem,
 )
@@ -157,6 +159,29 @@ def test_create_virtual_device_singular(load: Callable[[str], dict[str, Any]]) -
     assert device.is_virtual is True
 
 
+def test_create_virtual_devices_waits_until_the_collector_lists_them(
+    load: Callable[[str], dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A busy collector lists a new virtual device late; create retries the skeleton read until it does."""
+    monkeypatch.setattr(actions_module.time, "sleep", lambda _seconds: None)
+    app = _App(post_data=load("update_virtual_instances_create.json")["data"])
+    reads = iter([[], [], [_virtual_skeleton_node("virtual.1", "Virtual Device 1")]])
+    app._inspect_api.get_device_skeleton = lambda: next(reads)  # type: ignore[method-assign]
+    device = app.create_virtual_device(VirtualDeviceSpec.from_ports("generic_bidir"))
+    assert device.id == "virtual.1"
+    assert app._snapshot.upsert_calls == [["virtual.1"]] * 3
+
+
+def test_create_virtual_device_raises_when_never_listed(
+    load: Callable[[str], dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(actions_module, "_VIRTUAL_DEVICE_VISIBLE_TIMEOUT", 0.0)
+    app = _App(post_data=load("update_virtual_instances_create.json")["data"], skeleton_nodes=[])
+    with pytest.raises(InspectError, match=r"virtual\.1"):
+        app.create_virtual_device(VirtualDeviceSpec.from_ports("generic_bidir"))
+    assert app._snapshot.upsert_calls == [["virtual.1"]]
+
+
 def test_create_virtual_device_raises_on_failure() -> None:
     app = _App(
         post_data={
@@ -243,7 +268,7 @@ def test_invalid_inputs_rejected() -> None:
 def test_api_virtual_reads_and_writes(load: Callable[[str], dict[str, Any]]) -> None:
     templates_data = load("virtual_templates.json")["data"]
     rest = _FakeRest(get_data=templates_data, post_data=load("update_virtual_instances_create.json")["data"])
-    api = InspectAPI(SimpleNamespace(rest=rest))
+    api = InspectAPI(SimpleNamespace(rest=rest, videoipath_version="2025.4.9"))
     templates = api.get_virtual_templates()
     assert templates[0].id == "generic_bidir"
     assert rest.get_calls[0][0].endswith("/virtualTemplates/**")
@@ -267,6 +292,37 @@ def test_api_virtual_reads_and_writes(load: Callable[[str], dict[str, Any]]) -> 
     )
     assert rest.post_calls[1][0].endswith("/updateVirtualTemplates")
     assert rest.post_calls[2][0].endswith("/addVirtualTopology")
+
+
+@pytest.mark.parametrize("version", ["2025.4.9", "2025.4.27"])
+def test_update_virtual_instances_sends_bare_modules_before_2026(
+    version: str, load: Callable[[str], dict[str, Any]]
+) -> None:
+    rest = _FakeRest(post_data=load("update_virtual_instances_create.json")["data"])
+    api = InspectAPI(SimpleNamespace(rest=rest, videoipath_version=version))
+    body = VirtualDeviceSpec.from_ports("ip_in").to_wire()
+    api.update_virtual_instances(InspectApiUpdateVirtualInstancesData(add=[body], update={"virtual.1": body}))
+    data = rest.post_calls[0][1]["data"]
+    modules = [{"moduleNumber": None, "vertices": [{"templateId": "ip_in", "count": 1}]}]
+    assert data["add"] == [{"modules": modules}]
+    assert data["update"] == {"virtual.1": {"modules": modules}}
+
+
+def test_update_virtual_instances_wraps_blueprint_from_2026(load: Callable[[str], dict[str, Any]]) -> None:
+    """2026 rejects the bare module list: each entry needs ``blueprint`` and a (nullable) ``coordinates``."""
+    rest = _FakeRest(post_data=load("update_virtual_instances_create.json")["data"])
+    api = InspectAPI(SimpleNamespace(rest=rest, videoipath_version="2026.4.2"))
+    body = VirtualDeviceSpec.from_ports("ip_in").to_wire()
+    placed = InspectApiVirtualDeviceBlueprintWriteBody(blueprint=body, coordinates={"x": 10, "y": 20})
+    api.update_virtual_instances(InspectApiUpdateVirtualInstancesData(add=[body, placed], update={"virtual.1": body}))
+    data = rest.post_calls[0][1]["data"]
+    blueprint = {"modules": [{"moduleNumber": None, "vertices": [{"templateId": "ip_in", "count": 1}]}]}
+    assert data["add"] == [
+        {"blueprint": blueprint, "coordinates": None},
+        {"blueprint": blueprint, "coordinates": {"x": 10, "y": 20}},
+    ]
+    assert data["update"] == {"virtual.1": {"blueprint": blueprint, "coordinates": None}}
+    assert data["remove"] == [] and data["force"] is False
 
 
 def test_upsert_devices_from_skeleton_indexes_virtual_nodes() -> None:
@@ -349,7 +405,7 @@ class _App(InspectActionsMixin):
     ) -> None:
         self._logger = logging.getLogger("test")
         rest = _FakeRest(get_data=get_data, post_data=post_data, skeleton_nodes=skeleton_nodes)
-        self._inspect_api = InspectAPI(SimpleNamespace(rest=rest))
+        self._inspect_api = InspectAPI(SimpleNamespace(rest=rest, videoipath_version="2025.4.9"))
         # Bind skeleton fetch onto the API for recording-snapshot tests that call real upsert.
         self._inspect_api.get_device_skeleton = lambda: list(skeleton_nodes or [])  # type: ignore[method-assign]
         if snapshot is not None:

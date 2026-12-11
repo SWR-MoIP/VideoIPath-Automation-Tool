@@ -12,6 +12,7 @@ dedicated network actions.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Iterable, Mapping
 from enum import IntEnum
 from typing import TYPE_CHECKING, Protocol
@@ -218,7 +219,8 @@ class InspectActionsMixin:
             Created :class:`InspectDevice` objects (server-assigned ``virtual.N`` ids).
 
         Raises:
-            InspectError: the network action failed, or created devices are not yet in the snapshot.
+            InspectError: the network action failed, or no created device showed up in the snapshot
+                within the visibility timeout (the collector lists new virtual devices asynchronously).
         """
         if copies < 1:
             raise ValueError("copies must be at least 1.")
@@ -236,11 +238,10 @@ class InspectActionsMixin:
             detail = "; ".join(m for m in msgs if m) or "updateVirtualInstances reported failure"
             raise InspectError(f"create_virtual_devices failed: {detail}")
         created_ids = list(response.data.addedDeviceLabels)
-        snapshot = self._ensure_snapshot()
-        snapshot.upsert_devices_from_skeleton(created_ids)
+        found = _wait_until_visible(self._ensure_snapshot(), created_ids)
         devices: list[InspectDevice] = []
         for device_id in created_ids:
-            device = snapshot.get_device(device_id)
+            device = found.get(device_id)
             if device is None:
                 self._logger.warning(
                     "Virtual device '%s' was created but is not yet visible in the Inspect snapshot.",
@@ -306,6 +307,28 @@ class InspectActionsMixin:
         an unnecessary topology read (mirrors the write path)."""
         if self._snapshot is not None:
             self._snapshot.apply_network_refresh(device_ids)
+
+
+# The collector lists a new virtual device asynchronously: on an idle server at the first read, on a busy
+# one (seen on 2025.4.27 during the e2e suite) only after a while.
+_VIRTUAL_DEVICE_VISIBLE_TIMEOUT = 15.0
+_VIRTUAL_DEVICE_POLL_INTERVAL = 0.25
+
+
+def _wait_until_visible(snapshot: InspectSnapshot, device_ids: list[str]) -> dict[str, InspectDevice]:
+    """Upsert ``device_ids`` from the device skeleton until all are in the snapshot or the timeout passes."""
+    found: dict[str, InspectDevice] = {}
+    deadline = time.monotonic() + _VIRTUAL_DEVICE_VISIBLE_TIMEOUT
+    while True:
+        missing = [device_id for device_id in device_ids if device_id not in found]
+        snapshot.upsert_devices_from_skeleton(missing)
+        for device_id in missing:
+            device = snapshot.get_device(device_id)
+            if device is not None:
+                found[device_id] = device
+        if len(found) == len(device_ids) or time.monotonic() >= deadline:
+            return found
+        time.sleep(_VIRTUAL_DEVICE_POLL_INTERVAL)
 
 
 def _to_add_item(spec: AddDeviceSpec) -> InspectApiAddDevicesItem:

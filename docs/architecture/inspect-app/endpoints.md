@@ -1467,6 +1467,39 @@ exposes **create** via this action only; metadata edits and device removal use
 `updateTopology`. Created devices start with `coordinates: null` until placed
 via `place_device` / `update_device`.
 
+**From 2026 on** (verified 2026.4.2) each `add` entry and each `update` value
+wraps the module list in `blueprint` and carries `coordinates`; both keys are
+mandatory, `coordinates` may be `null`, and `moduleNumber` must be present
+(`null` allowed). The bare 2025 body is rejected with HTTP 400
+(*Mandatory field 'blueprint' not present in input*). `InspectAPI` sends the
+2026 shape when the server's major year is 2026 or later; the response is
+unchanged.
+
+```json
+{
+  "add": [
+    {
+      "blueprint": {
+        "modules": [
+          { "moduleNumber": null, "vertices": [{ "templateId": "ip_in", "count": 1 }] }
+        ]
+      },
+      "coordinates": null
+    }
+  ]
+}
+```
+
+The collector lists a new device under `status/collector/inspect/nodeStatus`
+asynchronously: on an idle server at the first read after the action returns,
+on a busy one (2025.4.27 during the e2e suite) only after a while, so
+`create_virtual_devices` re-reads the device skeleton for up to 15 s.
+
+Removing a virtual device via `updateTopology` removes it from the topology on
+both versions; 2025.4.27 also drops its entry from
+`status/network/virtualDevices`, while 2026.4.2 keeps that entry (removed only
+by `updateVirtualInstances` with `remove`).
+
 Fixture: `tests/inspect/fixtures/2025.4.9/update_virtual_instances_create.json`.
 
 `lookupInspectDevice` for a virtual device exposes the same module list under
