@@ -341,7 +341,21 @@ class InventoryAPI:
         """
         self._logger.debug(f"Fetching device configuration by given 'uuid' meta field value'{uuid}'.")
 
-        device_id = self.get_device_id_by_meta_field_value("uuid", uuid)
+        # The inventory lists a just-added device asynchronously: usually at once, but on a busy
+        # server (e.g. right after many devices were removed) the lookup comes back empty for a while.
+        device_id: str | list[str] | None = None
+        for attempt in range(1, _UUID_LOOKUP_ATTEMPTS + 1):
+            try:
+                device_id = self.get_device_id_by_meta_field_value("uuid", uuid)
+            except ValueError:  # no match yet ("Response data is empty.")
+                device_id = None
+            if device_id:
+                break
+            if attempt < _UUID_LOOKUP_ATTEMPTS:
+                self._logger.debug(
+                    f"Device with uuid '{uuid}' not listed yet, retrying ({attempt}/{_UUID_LOOKUP_ATTEMPTS}) ..."
+                )
+                time.sleep(_UUID_LOOKUP_DELAY)
         if not device_id:
             raise ValueError(f"No device with uuid '{uuid}' found.")
         if isinstance(device_id, list):
@@ -942,3 +956,10 @@ class InventoryAPI:
                 device_dict[status_device["_id"]]["canonicalLabel"] = status_device["canonicalLabel"]
 
         return device_dict
+
+
+# --- Internal ---
+
+# Lookup of a just-added device by its tracking uuid: attempts and delay in seconds (about 10 s in all).
+_UUID_LOOKUP_ATTEMPTS = 20
+_UUID_LOOKUP_DELAY = 0.5
