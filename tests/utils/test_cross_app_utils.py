@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from videoipath_automation_tool.utils import cross_app_utils
 from videoipath_automation_tool.utils.cross_app_errors import CommitConflict, CommitConflictError
-from videoipath_automation_tool.utils.cross_app_utils import encode_req_path, field_diffs, format_repr
+from videoipath_automation_tool.utils.cross_app_utils import (
+    encode_req_path,
+    field_diffs,
+    format_repr,
+    parse_videoipath_version,
+)
 
 
 def test_encode_preserves_grammar_characters_and_encodes_spaces() -> None:
@@ -43,3 +48,10 @@ def test_commit_conflict_error_lists_conflicting_ids() -> None:
 
     assert "for 2 entity(ies) [a, b]; commit aborted" in str(error)
     assert [conflict.entity_id for conflict in error.conflicts] == ["a", "b"]
+
+
+def test_videoipath_version_is_parsed_to_major_and_minor() -> None:
+    assert parse_videoipath_version("2025.4.9") == (2025, 4)
+    assert parse_videoipath_version("2024.1") == (2024, 1)
+    assert parse_videoipath_version("2025") is None
+    assert parse_videoipath_version("dev.build") is None

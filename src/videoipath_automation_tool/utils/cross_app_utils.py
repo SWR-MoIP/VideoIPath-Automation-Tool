@@ -43,6 +43,17 @@ def encode_req_path(path: str) -> str:
     return urllib.parse.quote(path, safe=_QUERY_SAFE_CHARACTERS)
 
 
+def parse_videoipath_version(version: str) -> tuple[int, int] | None:
+    """``(major, minor)`` of a VideoIPath version such as ``2025.4.9``; ``None`` if it cannot be parsed."""
+    parts = version.split(".")
+    if len(parts) < 2:
+        return None
+    try:
+        return int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+
+
 def field_diffs(baseline: dict[str, Any], current: dict[str, Any]) -> dict[str, tuple[object, object]]:
     """Top-level fields whose value differs, as ``field -> (baseline_value, current_value)``."""
     diffs: dict[str, tuple[object, object]] = {}

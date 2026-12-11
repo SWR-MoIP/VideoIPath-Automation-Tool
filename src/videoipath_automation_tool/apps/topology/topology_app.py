@@ -19,7 +19,7 @@ from videoipath_automation_tool.apps.topology.model.n_graph_elements.topology_un
 from videoipath_automation_tool.apps.topology.model.topology_device import TopologyDevice
 from videoipath_automation_tool.apps.topology.topology_api import TopologyAPI
 from videoipath_automation_tool.connector.vip_connector import VideoIPathConnector
-from videoipath_automation_tool.utils.cross_app_utils import create_fallback_logger
+from videoipath_automation_tool.utils.cross_app_utils import create_fallback_logger, parse_videoipath_version
 from videoipath_automation_tool.validators.device_id_including_virtual import validate_device_id_including_virtual
 
 _DEPRECATION_MAJOR = 2025
@@ -55,7 +55,7 @@ class TopologyApp:
 
     def _check_version_compatibility(self, vip_connector: VideoIPathConnector) -> None:
         version = vip_connector.videoipath_version
-        parsed = _parse_version(version)
+        parsed = parse_videoipath_version(version)
         if parsed is None:
             return
 
@@ -434,16 +434,6 @@ class TopologyApp:
             redundancy_mode=redundancy_mode,
             fixed_weight=fixed_weight,
         )
-
-
-def _parse_version(version: str) -> tuple[int, int] | None:
-    parts = version.split(".")
-    if len(parts) < 2:
-        return None
-    try:
-        return int(parts[0]), int(parts[1])
-    except ValueError:
-        return None
 
 
 class TopologyExperimental:

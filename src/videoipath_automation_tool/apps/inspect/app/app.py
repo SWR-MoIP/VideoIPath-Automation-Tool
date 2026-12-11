@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from videoipath_automation_tool.apps.inspect.api import InspectAPI
 from videoipath_automation_tool.connector.vip_connector import VideoIPathConnector
+from videoipath_automation_tool.utils.cross_app_utils import parse_videoipath_version
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.snapshot import InspectSnapshot
@@ -64,7 +65,7 @@ class InspectApp(InspectReadMixin, InspectWriteMixin, InspectActionsMixin):
 
     def _warn_if_version_unverified(self) -> None:
         version = self._vip_connector.videoipath_version
-        parsed = _parse_version(version)
+        parsed = parse_videoipath_version(version)
         if parsed is not None and parsed < _MIN_VERIFIED_VERSION:
             self._logger.warning(
                 f"Inspect app: VideoIPath version '{version}' predates the first verified Inspect "
@@ -74,16 +75,6 @@ class InspectApp(InspectReadMixin, InspectWriteMixin, InspectActionsMixin):
 
 # First VideoIPath version the Inspect collector surface was verified against.
 _MIN_VERIFIED_VERSION = (2025, 4)
-
-
-def _parse_version(version: str) -> tuple[int, int] | None:
-    parts = version.split(".")
-    if len(parts) < 2:
-        return None
-    try:
-        return int(parts[0]), int(parts[1])
-    except ValueError:
-        return None
 
 
 __all__ = ["InspectApp"]
