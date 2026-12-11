@@ -1,4 +1,5 @@
 import logging
+import time
 import warnings
 from typing import Literal
 
@@ -24,6 +25,10 @@ from videoipath_automation_tool.validators.device_id_including_virtual import va
 
 _DEPRECATION_MAJOR = 2025
 _UNSUPPORTED_MAJOR = 2026
+
+# Waiting for a just-added device to be listed in the topology: attempts and delay in seconds (about 10 s).
+_ADDED_DEVICE_LOOKUP_ATTEMPTS = 20
+_ADDED_DEVICE_LOOKUP_DELAY = 0.5
 
 
 class TopologyApp:
@@ -136,6 +141,7 @@ class TopologyApp:
             self._logger.info(
                 f"Device '{device.configuration.base_device.label}'/'{device.configuration.base_device.factory_label}' added to topology."
             )
+            self._wait_until_listed_in_topology(device.configuration.base_device.id)
         return_device = self._topology_api.get_device_from_topology(device.configuration.base_device.id)
         return return_device
 
@@ -434,6 +440,22 @@ class TopologyApp:
             redundancy_mode=redundancy_mode,
             fixed_weight=fixed_weight,
         )
+
+    def _wait_until_listed_in_topology(self, device_id: str) -> None:
+        """Wait (bounded) until a just-added device is listed in the topology.
+
+        The topology lists a just-added device asynchronously: on a busy VideoIPath 2024.4.30 the read
+        right after the add did not find it yet. If it is still not listed, the caller's read raises.
+        """
+        for attempt in range(1, _ADDED_DEVICE_LOOKUP_ATTEMPTS + 1):
+            if self.check_device_in_topology_available(device_id):
+                return
+            if attempt < _ADDED_DEVICE_LOOKUP_ATTEMPTS:
+                self._logger.debug(
+                    f"Device '{device_id}' not listed in the topology yet, retrying "
+                    f"({attempt}/{_ADDED_DEVICE_LOOKUP_ATTEMPTS}) ..."
+                )
+                time.sleep(_ADDED_DEVICE_LOOKUP_DELAY)
 
 
 def _parse_version(version: str) -> tuple[int, int] | None:

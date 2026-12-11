@@ -31,11 +31,10 @@ from pathlib import Path
 
 import pytest
 
-from videoipath_automation_tool.apps.inspect.app.app import _parse_version
 from videoipath_automation_tool.apps.videoipath_app import VideoIPathApp
 from vipat_cli_scripts.project_env import load_project_env
 
-from .helpers import TopologyBuilder, sweep_e2e_namespace
+from .helpers import E2E_ADDRESS_PREFIX, INSPECT_MIN_MAJOR, TopologyBuilder, server_major, sweep_e2e_namespace
 
 load_project_env()
 
@@ -43,17 +42,10 @@ _STEP_FAILED_KEY = pytest.StashKey[str]()
 
 # TopologyApp is unsupported above this major year; InspectApp is the replacement.
 _TOPOLOGY_MAX_MAJOR = 2025
-# Inspect e2e requires this major year or newer.
-_INSPECT_MIN_MAJOR = 2025
 
 
 def _e2e_enabled() -> bool:
     return os.environ.get("VIPAT_E2E_ENABLED", "").strip() == "1"
-
-
-def _server_major(app: VideoIPathApp) -> int | None:
-    parsed = _parse_version(app._videoipath_connector.videoipath_version)
-    return parsed[0] if parsed is not None else None
 
 
 @pytest.fixture(scope="session")
@@ -69,7 +61,7 @@ def app() -> VideoIPathApp:
 def _gate_topology_and_inspect_e2e(request: pytest.FixtureRequest, app: VideoIPathApp) -> None:
     """Skip Topology/Inspect suites when the live server major year is out of range."""
     path = Path(str(request.path))
-    major = _server_major(app)
+    major = server_major(app)
     if major is None:
         return
 
@@ -82,8 +74,11 @@ def _gate_topology_and_inspect_e2e(request: pytest.FixtureRequest, app: VideoIPa
             f"Topology e2e skipped on VideoIPath {version} (major > {_TOPOLOGY_MAX_MAJOR}). "
             "Use InspectApp (app.inspect) instead."
         )
-    if is_inspect and major < _INSPECT_MIN_MAJOR:
-        pytest.skip(f"Inspect e2e skipped on VideoIPath {version} (major < {_INSPECT_MIN_MAJOR}).")
+    if is_inspect and major < INSPECT_MIN_MAJOR:
+        pytest.skip(
+            f"Inspect e2e skipped on VideoIPath {version}: InspectApp is verified from {INSPECT_MIN_MAJOR} on "
+            "(use TopologyApp on earlier versions)."
+        )
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -95,7 +90,7 @@ def e2e_sweep(app: VideoIPathApp) -> None:
 @pytest.fixture(scope="session")
 def e2e_addresses() -> Iterator[str]:
     """Session-wide device address allocator (private ``10.99.0.0/16`` range), so addresses never collide."""
-    return (f"10.99.{i // 256}.{i % 256}" for i in count(1))
+    return (f"{E2E_ADDRESS_PREFIX}{i // 256}.{i % 256}" for i in count(1))
 
 
 @pytest.fixture(scope="session")

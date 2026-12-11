@@ -55,6 +55,10 @@ print(device_by_label.configuration.device_id)
 - To change the search type, set the `label_search_mode` parameter to:
   - `"factory_label_only"` (search by factory label)
   - `"user_defined_label_only"` (search by user-defined label)
+- **VideoIPath 2026** sets the inventory label (`<driver> [<address>]`) and description itself and does not keep
+  the ones sent with `add_device` or `update_device`; the tool logs a warning when that happens. There a device's
+  own label is its label in the topology (set it with the Inspect app), and the canonical label shows it. Use the
+  default `canonical_label` search mode on 2026.
 
 ```python
 device_by_label = app.inventory.get_device(label="GTW-161", label_search_mode="user_defined_label_only")

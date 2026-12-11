@@ -1,9 +1,10 @@
 """Focused Topology app suite (legacy path), skipped when VideoIPath major > 2025.
 
-Builds a device via Inspect (``topology_builder``), then exercises the classic Topology API:
-``get_device``, ``find_device_id_by_label``, and a label / position round-trip. TopologyApp is
-deprecated on 2025.x and unsupported above 2025 — prefer Inspect elsewhere. The e2e conftest
-skips this module when the live server major year is greater than 2025.
+Builds a device with ``topology_builder`` (via Inspect on 2025, via the Topology app on 2024, which
+has no InspectApp), then exercises the classic Topology API: ``get_device``, ``find_device_id_by_label``,
+and a label / position round-trip. TopologyApp is deprecated on 2025.x and unsupported above 2025 —
+prefer Inspect elsewhere. The e2e conftest skips this module when the live server major year is
+greater than 2025.
 
 Run with::
 
@@ -18,7 +19,7 @@ from videoipath_automation_tool.apps.topology.errors import TopologyUnsupportedE
 from videoipath_automation_tool.apps.topology.topology_app import TopologyApp
 from videoipath_automation_tool.apps.videoipath_app import VideoIPathApp
 
-from ..helpers import TopologyBuilder
+from ..helpers import TopologyBuilder, inspect_supported
 
 pytestmark = pytest.mark.e2e
 
@@ -57,6 +58,8 @@ def test_update_label_and_position(
     assert updated.configuration.position_x == x
     assert updated.configuration.position_y == y
 
+    if not inspect_supported(app):
+        return  # 2024: no InspectApp to cross-check with
     app.inspect.refresh()
     inspect_device = app.inspect.get_device(device_id)
     assert inspect_device is not None

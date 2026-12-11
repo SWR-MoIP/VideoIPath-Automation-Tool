@@ -14,11 +14,14 @@ connect ports).
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any, Self
 from uuid import uuid4
 
 import requests
+
+from videoipath_automation_tool.apps.inspect.app.app import _parse_version
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.domain.device import InspectDevice
@@ -30,11 +33,46 @@ if TYPE_CHECKING:
 E2E_PREFIX = "E2E-"
 E2E_TAG = "vipat-e2e"
 MOCK_DRIVER = "com.nevion.mock-0.1.0"
+# Device addresses of the suite (private range, allocated by the ``e2e_addresses`` fixture).
+E2E_ADDRESS_PREFIX = "10.99."
 
-# Catalog tags created via simple API requests for the Inspect tag tests. Leaf names are fixed;
-# the format tree root is resolved at runtime (see :func:`_e2e_format_tree_id`).
+# InspectApp (and the suite's Inspect build path) needs this major year or newer; earlier servers use
+# the Topology app.
+INSPECT_MIN_MAJOR = 2025
+
+# VideoIPath 2026 sets the inventory label (``<driver> [<address>]``) and description itself.
+_INVENTORY_DESCRIPTOR_KEPT_MAX_MAJOR = 2025
+
+# How long to wait for the driver to generate a just-added device's graph (seconds).
+_DRIVER_GRAPH_TIMEOUT = 60.0
+_DRIVER_GRAPH_POLL_INTERVAL = 0.5
+
+# Catalog tags created via simple API requests for the Inspect tag tests. Leaf names are fixed.
+# 2025 keeps the catalog as trees (``config/tags/tagTrees``): a tag id is its ``~~``-joined path and
+# the leaves go under the server's format tree (see :func:`_e2e_format_tree_id`). From 2026 on it is
+# one flat list (``config/tags/tags``) of UUID-keyed tags that point to their ``parentId``: the leaves
+# go under an ``E2E-FORMAT`` root the suite owns. 2024 has neither.
 TEST_TAG_NAME = "E2E-VIDEO-TAG"
 MODULE_TEST_TAG_NAME = "E2E-MODULE-TAG"
+E2E_TAG_ROOT_NAME = "E2E-FORMAT"
+
+
+def server_major(app: VideoIPathApp) -> int | None:
+    """The server's major version year (``2026`` for 2026.4.2), or ``None`` if it cannot be parsed."""
+    parsed = _parse_version(app._videoipath_connector.videoipath_version)
+    return parsed[0] if parsed is not None else None
+
+
+def inspect_supported(app: VideoIPathApp) -> bool:
+    """Whether the server supports InspectApp (2025 on); before that the suite uses the Topology app."""
+    major = server_major(app)
+    return major is None or major >= INSPECT_MIN_MAJOR
+
+
+def inventory_keeps_descriptor(app: VideoIPathApp) -> bool:
+    """Whether the inventory keeps the label and description sent with ``add_device`` / ``update_device``."""
+    major = server_major(app)
+    return major is None or major <= _INVENTORY_DESCRIPTOR_KEPT_MAX_MAJOR
 
 
 def unique_label(base: str) -> str:
@@ -50,19 +88,21 @@ def unique_name(base: str) -> str:
 # --- Device build path (inventory -> inspect) ------------------------------------------------------
 
 
-def create_mock_device(app: VideoIPathApp, *, label: str, address: str, ports: int) -> str:
+def create_mock_device(app: VideoIPathApp, *, label: str, address: str, ports: int, codec: bool = False) -> str:
     """Create a virtual (mock-driver) device in the inventory and return its device id.
 
     Mirrors the inventory example: create a device from a driver, set its typed ``custom_settings``,
-    and add it. The mock driver exposes one router module with ``ports`` router ports.
+    and add it. The mock driver exposes one router module with ``ports`` router ports, or with
+    ``codec`` one codec module instead (``ports`` unused): the Topology app cannot read the driver
+    graph of a router device (``routerVertex`` is not implemented there).
     """
     device = app.inventory.create_device(driver=MOCK_DRIVER)
     device.configuration.label = label
     device.configuration.address = address
     settings = device.configuration.custom_settings
-    settings.num_router_modules = 1
+    settings.num_router_modules = 0 if codec else 1
     settings.num_router_ports = ports
-    settings.num_codec_modules = 0
+    settings.num_codec_modules = 1 if codec else 0
     online = app.inventory.add_device(device=device, address_check=False)
     return online.configuration.device_id
 
@@ -187,9 +227,11 @@ class NetworkBuild:
 class TopologyBuilder:
     """Per-test factory for a small mock topology; mirrors the user flow and tracks created ids.
 
-    ``add_devices`` onboards mock devices (inventory → Inspect topology → label + e2e tag); ``link``
-    connects the next free router port of two devices bidirectionally (two directed edges). Devices
-    persist until the next e2e session-start sweep.
+    ``add_devices`` onboards mock devices (inventory → Inspect topology → label + e2e tag; before
+    2025, without InspectApp: codec devices, inventory → Topology app with label and position);
+    ``link`` connects the next free router port of two devices bidirectionally (two directed edges,
+    needs InspectApp).
+    Devices persist until the next e2e session-start sweep.
 
     Pass a unique ``(x, y)`` origin per test (via the session ``e2e_map_origins`` fixture) so
     builders never stack on the same map coordinates.
@@ -208,25 +250,50 @@ class TopologyBuilder:
     def add_devices(self, specs: list[tuple[str, int]]) -> list[str]:
         """Create mock devices from ``(base_label, ports)`` specs and add them to the topology graph.
 
-        Labels are made unique per test via :func:`unique_label`; returns the new device ids.
+        Labels are made unique per test via :func:`unique_label`; returns the new device ids. Without
+        InspectApp (2024) the devices are codec devices and ``ports`` is unused (see :func:`create_mock_device`).
         """
+        inspect = inspect_supported(self._app)
         created: list[str] = []
         for base_label, ports in specs:
             label = unique_label(base_label)
-            device_id = create_mock_device(self._app, label=label, address=next(self._addresses), ports=ports)
+            address = next(self._addresses)
+            device_id = create_mock_device(self._app, label=label, address=address, ports=ports, codec=not inspect)
             self.labels[device_id] = label
             created.append(device_id)
         offset = len(self.device_ids)
-        self._app.inspect.add_devices_to_topology(
-            [(device_id, self._x + (offset + i) * 300, self._y) for i, device_id in enumerate(created)]
-        )
-        with self._app.inspect.transaction() as tx:
-            for device_id in created:
-                tx.update_device(device_id, label=self.labels[device_id], tags=[E2E_TAG])
-            tx.commit()
+        positions = [(device_id, self._x + (offset + i) * 300, self._y) for i, device_id in enumerate(created)]
+        if inspect:
+            self._app.inspect.add_devices_to_topology(positions)
+            with self._app.inspect.transaction() as tx:
+                for device_id in created:
+                    tx.update_device(device_id, label=self.labels[device_id], tags=[E2E_TAG])
+                tx.commit()
+        else:
+            for device_id, x, y in positions:
+                self._place_with_topology_app(device_id, x, y)
         self.device_ids.extend(created)
         self._cursors.clear()  # ports changed; rediscover before the next link
         return created
+
+    def _place_with_topology_app(self, device_id: str, x: int, y: int) -> None:
+        """Place a device with the Topology app and set its label and position (servers without InspectApp).
+
+        The e2e tag is left out: VideoIPath 2024 has no tag catalog. The ``E2E-`` label marks the device.
+        """
+        topology = self._app.topology
+        deadline = time.monotonic() + _DRIVER_GRAPH_TIMEOUT
+        while not topology.check_device_from_driver_available(device_id):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"The driver did not generate the graph of {device_id} within {_DRIVER_GRAPH_TIMEOUT} s."
+                )
+            time.sleep(_DRIVER_GRAPH_POLL_INTERVAL)
+        device = topology.get_device(device_id)
+        device.configuration.label = self.labels[device_id]
+        device.configuration.position_x = x
+        device.configuration.position_y = y
+        topology.update_device(device)
 
     def link(self, id_a: str, id_b: str) -> None:
         """Connect the next free port pair of two devices bidirectionally (two directed edges)."""
@@ -247,10 +314,13 @@ def remove_devices(app: VideoIPathApp, device_ids: set[str]) -> None:
     """Remove the given devices — edges first, then the topology node, then the inventory entry.
 
     A device lives in two places — the inventory and the Inspect topology graph — and removing it
-    from one does not remove it from the other. Used by the session-start sweep; best-effort so
-    cleanup errors never abort the suite.
+    from one does not remove it from the other. Without InspectApp (2024) the Topology app removes the
+    topology node. Used by the session-start sweep; best-effort so cleanup errors never abort the suite.
     """
     if not device_ids:
+        return
+    if not inspect_supported(app):
+        _remove_with_topology_app(app, device_ids)
         return
     app.inspect.refresh()
     edge_ids = [
@@ -284,18 +354,61 @@ def sweep_e2e_namespace(app: VideoIPathApp) -> None:
     run as well as an intentionally persisted build), plus ``E2E-`` profiles, security domains,
     multicast pools, and the e2e catalog tags.
     """
-    delete_test_tag(app)
-    delete_module_test_tag(app)
+    delete_e2e_catalog_tags(app)
 
-    inventory_labels = app.inventory._inventory_api.fetch_devices_user_defined_labels_as_dict()
-    inventory_ids = {i for i, label in inventory_labels.items() if (label or "").startswith(E2E_PREFIX)}
-    app.inspect.refresh()
-    topology_ids = {d.id for d in app.inspect.devices if (d.label or "").startswith(E2E_PREFIX)}
+    inventory_ids = _e2e_inventory_ids(app)
+    topology_ids: set[str] = set()
+    if inspect_supported(app):
+        app.inspect.refresh()
+        topology_ids = {d.id for d in app.inspect.devices if (d.label or "").startswith(E2E_PREFIX)}
     remove_devices(app, inventory_ids | topology_ids)
 
     _sweep_profiles(app)
     _sweep_domains(app)
     _sweep_multicast_pools(app)
+
+
+def _remove_with_topology_app(app: VideoIPathApp, device_ids: set[str]) -> None:
+    """Remove devices from the topology (Topology app), then from the inventory; for servers without InspectApp."""
+    for device_id in device_ids:
+        try:
+            if app.topology.check_device_in_topology_available(device_id):
+                app.topology.remove_device_by_id(device_id, ignore_affected_services=True)
+        except Exception:  # best-effort cleanup
+            pass
+        try:
+            app.inventory.remove_device(device_id=device_id, check_remove=False)
+        except Exception:  # best-effort cleanup
+            pass
+
+
+def _e2e_inventory_ids(app: VideoIPathApp) -> set[str]:
+    """Inventory devices of the suite: an ``E2E-`` label, or a mock device in the e2e address range
+    that still has the label the server gave it (VideoIPath 2026 ignores the label sent)."""
+    labels = _inventory_field(app, "desc/label")
+    addresses = _inventory_field(app, "cinfo/address")
+    drivers = _inventory_field(app, "driver/name")
+    ids: set[str] = set()
+    for device_id, label in labels.items():
+        address = addresses.get(device_id, "")
+        server_label = (
+            drivers.get(device_id) == "mock" and address.startswith(E2E_ADDRESS_PREFIX) and label == f"mock [{address}]"
+        )
+        if label.startswith(E2E_PREFIX) or server_label:
+            ids.add(device_id)
+    return ids
+
+
+def _inventory_field(app: VideoIPathApp, path: str) -> dict[str, str]:
+    """One string field of every inventory device's ``config`` (``path`` below it, e.g. ``desc/label``)."""
+    response = app._videoipath_connector.rest.get(f"/rest/v2/data/config/devman/devices/*/config/{path}")
+    values: dict[str, str] = {}
+    for item in response.data["config"]["devman"]["devices"]["_items"]:
+        value: Any = item.get("config") or {}
+        for key in path.split("/"):
+            value = (value or {}).get(key)
+        values[item["_id"]] = value or ""
+    return values
 
 
 def _sweep_profiles(app: VideoIPathApp) -> None:
@@ -416,12 +529,7 @@ def delete_catalog_tag(app: VideoIPathApp, tag_id: str) -> None:
     name = parts[-1]
     if not catalog_tag_exists(app, path=path, name=name):
         return
-    _raw_request(
-        app,
-        "post",
-        "/rest/v2/actions/status/tags/forceDeleteTag",
-        {"header": {"id": 0}, "data": {"tagId": tag_id}},
-    )
+    _force_delete_tag(app, tag_id)
 
 
 def _e2e_format_tree_id(app: VideoIPathApp) -> str:
@@ -436,16 +544,6 @@ def _e2e_format_tree_id(app: VideoIPathApp) -> str:
             if tree_id:
                 return tree_id
     raise RuntimeError("No format tag tree found on the server.")
-
-
-def test_tag_id(app: VideoIPathApp) -> str:
-    """Full catalog id for the port/vertex E2E test tag under the resolved format tree."""
-    return f"{_e2e_format_tree_id(app)}~~{TEST_TAG_NAME}"
-
-
-def module_test_tag_id(app: VideoIPathApp) -> str:
-    """Full catalog id for the module E2E test tag under the resolved format tree."""
-    return f"{_e2e_format_tree_id(app)}~~{MODULE_TEST_TAG_NAME}"
 
 
 def _catalog_tag_ids_by_name(app: VideoIPathApp, name: str) -> list[str]:
@@ -468,37 +566,28 @@ def _catalog_tag_ids_by_name(app: VideoIPathApp, name: str) -> list[str]:
     return results
 
 
-def _delete_catalog_tags_by_name(app: VideoIPathApp, name: str) -> None:
-    for tag_id in _catalog_tag_ids_by_name(app, name):
-        delete_catalog_tag(app, tag_id)
+def create_test_tag(app: VideoIPathApp) -> str:
+    """Create the E2E port/vertex test video tag in the catalog (idempotent); return its tag id."""
+    return _ensure_e2e_tag(app, TEST_TAG_NAME)
 
 
-def create_test_tag(app: VideoIPathApp) -> None:
-    """Create the E2E port/vertex test video tag in the catalog (idempotent)."""
-    tree_id = _e2e_format_tree_id(app)
-    path = (tree_id,)
-    if catalog_tag_exists(app, path=path, name=TEST_TAG_NAME):
+def create_module_test_tag(app: VideoIPathApp) -> str:
+    """Create the E2E module test tag in the catalog (idempotent); return its tag id."""
+    return _ensure_e2e_tag(app, MODULE_TEST_TAG_NAME)
+
+
+def delete_e2e_catalog_tags(app: VideoIPathApp) -> None:
+    """Force-delete the e2e catalog tags and their bindings (on 2026+ every ``E2E-`` tag, root included)."""
+    flat = _flat_tags(app)
+    if flat is None:
+        for name in (TEST_TAG_NAME, MODULE_TEST_TAG_NAME):
+            for tag_id in _catalog_tag_ids_by_name(app, name):
+                delete_catalog_tag(app, tag_id)
         return
-    create_catalog_tag(app, path=path, name=TEST_TAG_NAME)
-
-
-def delete_test_tag(app: VideoIPathApp) -> None:
-    """Force-delete the port/vertex test tag (removes it and any port bindings) if it exists."""
-    _delete_catalog_tags_by_name(app, TEST_TAG_NAME)
-
-
-def create_module_test_tag(app: VideoIPathApp) -> None:
-    """Create the E2E module test tag in the catalog (idempotent)."""
-    tree_id = _e2e_format_tree_id(app)
-    path = (tree_id,)
-    if catalog_tag_exists(app, path=path, name=MODULE_TEST_TAG_NAME):
-        return
-    create_catalog_tag(app, path=path, name=MODULE_TEST_TAG_NAME)
-
-
-def delete_module_test_tag(app: VideoIPathApp) -> None:
-    """Force-delete the module test tag (removes it and any module bindings) if it exists."""
-    _delete_catalog_tags_by_name(app, MODULE_TEST_TAG_NAME)
+    e2e_tags = [tag for tag in flat if (tag.get("label") or "").startswith(E2E_PREFIX)]
+    # Children before roots: deleting a root first could take its children with it.
+    for tag in sorted(e2e_tags, key=lambda tag: tag.get("parentId") is None):
+        _force_delete_tag(app, tag["_id"])
 
 
 # --- Internal --------------------------------------------------------------------------------------
@@ -521,7 +610,10 @@ def _raw_request(app: VideoIPathApp, method: str, path: str, body: dict[str, Any
 
 
 def _tag_trees(app: VideoIPathApp) -> list[dict[str, Any]]:
-    trees = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tagTrees/**")
+    try:
+        trees = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tagTrees/**")
+    except ValueError:  # no tag trees on this version: 2024 has no tags config, 2026 no tagTrees
+        return []
     return trees.data["config"]["tags"]["tagTrees"].get("_items", [])
 
 
@@ -530,3 +622,50 @@ def _tag_category(app: VideoIPathApp, category: str) -> dict[str, Any] | None:
         if item.get("_id") == category:
             return item
     return None
+
+
+def _ensure_e2e_tag(app: VideoIPathApp, name: str) -> str:
+    """Create catalog tag ``name`` under the e2e format root unless it exists; return its tag id."""
+    flat = _flat_tags(app)
+    if flat is None:
+        path = (_e2e_format_tree_id(app),)
+        if not catalog_tag_exists(app, path=path, name=name):
+            create_catalog_tag(app, path=path, name=name)
+        return "~~".join((*path, name))
+    root_id = _flat_tag_id(flat, label=E2E_TAG_ROOT_NAME, parent_id=None) or _add_flat_tag(
+        app, type="format", label=E2E_TAG_ROOT_NAME, formatTagLinks={}
+    )
+    return _flat_tag_id(flat, label=name, parent_id=root_id) or _add_flat_tag(
+        app, type="tagTreeNode", label=name, parentId=root_id
+    )
+
+
+def _flat_tags(app: VideoIPathApp) -> list[dict[str, Any]] | None:
+    """The flat tag catalog of 2026+, or ``None`` on a server without one (2025 tag trees, 2024)."""
+    try:
+        tags = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tags/**")
+    except ValueError:
+        return None
+    return tags.data["config"]["tags"]["tags"].get("_items", [])
+
+
+def _flat_tag_id(tags: list[dict[str, Any]], *, label: str, parent_id: str | None) -> str | None:
+    return next((tag["_id"] for tag in tags if tag.get("label") == label and tag.get("parentId") == parent_id), None)
+
+
+def _add_flat_tag(app: VideoIPathApp, **fields: Any) -> str:
+    """Add one tag to the flat catalog (the server keeps the client-chosen UUID); return its id."""
+    tag_id = str(uuid4())
+    _raw_request(
+        app, "patch", "/rest/v2/data/config/tags/tags", {"actions": [{"_action": "add", "_id": tag_id, **fields}]}
+    )
+    return tag_id
+
+
+def _force_delete_tag(app: VideoIPathApp, tag_id: str) -> None:
+    _raw_request(
+        app,
+        "post",
+        "/rest/v2/actions/status/tags/forceDeleteTag",
+        {"header": {"id": 0}, "data": {"tagId": tag_id}},
+    )

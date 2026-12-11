@@ -501,6 +501,22 @@ def test_post_commit_refresh_derives_affected_ids() -> None:
     assert call["mark_paths_stale"] is True
 
 
+def test_post_commit_refresh_gets_what_the_commit_changed() -> None:
+    """The refresh waits for the collector to show these (device fields, added and removed edges)."""
+    api = FakeAPI()
+    api.devices["device12"] = _device_response(label="Original")
+    api.edges[EDGE_ID] = _edge_item()
+    snapshot = FakeSnapshot()
+    with _txn(api, snapshot=snapshot) as tx:
+        tx.update_device("device12", label="Renamed", tags=["vipat-e2e"])
+        tx.remove(EDGE_ID)
+        tx.connect("device12.1.Ethernet2.out", "device7.0.swp2.in", bidirectional=False)
+        tx.commit()
+    call = snapshot.calls[0]
+    assert call["expected_device_fields"] == {"device12": {"descriptor.label": "Renamed", "tags": ["vipat-e2e"]}}
+    assert call["expected_edges"] == {EDGE_ID: False, "device12.1.Ethernet2.out::device7.0.swp2.in": True}
+
+
 def test_post_commit_refresh_vertex_maps_to_device() -> None:
     api = FakeAPI()
     api.vertices[A_OUT] = _vertex_data()
@@ -636,6 +652,9 @@ class FakeAPI:
     def update_topology(self, delta: Any) -> InspectApiUpdateTopologyResponse:
         self.update_calls.append(delta)
         return self.update_response
+
+    def get_virtual_devices(self) -> list[Any]:
+        return []
 
 
 class FakeSnapshot:

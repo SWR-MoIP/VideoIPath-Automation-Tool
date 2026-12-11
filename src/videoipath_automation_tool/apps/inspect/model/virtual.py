@@ -5,6 +5,10 @@ The VideoIPath UI creates topology virtual devices via network actions
 After create, placement / metadata / edges / removal use the same collector
 ``updateTopology`` path as physical devices. Status reads use
 ``status/network/virtualDevices`` and ``status/network/virtualTemplates``.
+
+From VideoIPath 2026 on (verified 2026.4.2), each ``updateVirtualInstances`` add/update entry
+wraps the module list as ``{"blueprint": {"modules": [...]}, "coordinates": null}``; see
+:meth:`InspectApiUpdateVirtualInstancesData.as_blueprints`.
 """
 
 from __future__ import annotations
@@ -62,11 +66,33 @@ class InspectApiVirtualDeviceWriteBody(InspectApiBaseModel):
     modules: list[InspectApiVirtualModule] = Field(default_factory=list)
 
 
+class InspectApiVirtualDeviceBlueprintWriteBody(InspectApiBaseModel):
+    """2026+ body for one virtual device in ``updateVirtualInstances`` add/update (verified 2026.4.2).
+
+    Both keys are mandatory on the wire; ``coordinates`` may be ``null`` (the device starts unplaced).
+    """
+
+    blueprint: InspectApiVirtualDeviceWriteBody
+    coordinates: dict[str, float | int] | None = None
+
+
+InspectApiVirtualDeviceWrite = InspectApiVirtualDeviceWriteBody | InspectApiVirtualDeviceBlueprintWriteBody
+
+
 class InspectApiUpdateVirtualInstancesData(InspectApiBaseModel):
-    add: list[InspectApiVirtualDeviceWriteBody] = Field(default_factory=list)
-    update: dict[str, InspectApiVirtualDeviceWriteBody] = Field(default_factory=dict)
+    add: list[InspectApiVirtualDeviceWrite] = Field(default_factory=list)
+    update: dict[str, InspectApiVirtualDeviceWrite] = Field(default_factory=dict)
     remove: list[str] = Field(default_factory=list)
     force: bool = False
+
+    def as_blueprints(self) -> InspectApiUpdateVirtualInstancesData:
+        """A copy whose add/update entries use the 2026+ ``blueprint`` wrapper."""
+        return self.model_copy(
+            update={
+                "add": [_as_blueprint(body) for body in self.add],
+                "update": {device_id: _as_blueprint(body) for device_id, body in self.update.items()},
+            }
+        )
 
 
 class InspectApiUpdateVirtualInstancesRequest(InspectApiBaseModel):
@@ -152,6 +178,12 @@ class InspectApiAddVirtualTopologyRequest(InspectApiBaseModel):
     data: InspectApiAddVirtualTopologyData
 
 
+def _as_blueprint(body: InspectApiVirtualDeviceWrite) -> InspectApiVirtualDeviceBlueprintWriteBody:
+    if isinstance(body, InspectApiVirtualDeviceBlueprintWriteBody):
+        return body
+    return InspectApiVirtualDeviceBlueprintWriteBody(blueprint=body)
+
+
 __all__ = [
     "InspectApiAddVirtualTopologyData",
     "InspectApiAddVirtualTopologyRequest",
@@ -162,8 +194,10 @@ __all__ = [
     "InspectApiUpdateVirtualInstancesValidation",
     "InspectApiUpdateVirtualTemplatesData",
     "InspectApiUpdateVirtualTemplatesRequest",
+    "InspectApiVirtualDeviceBlueprintWriteBody",
     "InspectApiVirtualDeviceFields",
     "InspectApiVirtualDeviceInstance",
+    "InspectApiVirtualDeviceWrite",
     "InspectApiVirtualDeviceWriteBody",
     "InspectApiVirtualModule",
     "InspectApiVirtualPortFromTemplate",

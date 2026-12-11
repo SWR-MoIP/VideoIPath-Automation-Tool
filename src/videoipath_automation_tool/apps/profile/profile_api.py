@@ -1,4 +1,5 @@
 import logging
+import time
 import urllib.parse
 from typing import Literal
 
@@ -135,17 +136,12 @@ class ProfileAPI:
         """
         self._logger.debug(f"Requesting Profile with id '{profile_id}'")
 
-        response = self.vip_connector.rest.get(f"/rest/v2/data/config/pathman/profiles/* where _id='{profile_id}' /**")
-        data = self._validate_response(response)
-
-        if len(data) == 0:
+        profile = self._fetch_profile_by_id(profile_id)
+        if profile is None:
             self._logger.warning(f"No Profile found with ID '{profile_id}'.")
-            return None
-        elif len(data) == 1:
+        else:
             self._logger.debug(f"Profile found with ID '{profile_id}'. Returning Profile.")
-            return Profile(**data[0])
-        elif len(data) > 1:
-            raise ValueError(f"Multiple Profiles found with ID '{profile_id}'.")
+        return profile
 
     def add_profile(self, super_profile: SuperProfile | Profile) -> Profile | None:
         """Add a Profile to the VideoIPath System.
@@ -161,17 +157,14 @@ class ProfileAPI:
         response = self.vip_connector.rest.patch("/rest/v2/data/config/pathman/profiles", body)
 
         # Check if response is OK and if the Profile was added, then fetch the Profile by ID and return it
-        if response.header.ok and response.result and response.result.items[0].id:
-            return_value = self.get_profile_by_id(response.result.items[0].id)
-            if not return_value:
-                raise ValueError("Profile not found after adding.")
-            else:
-                self._logger.debug(f"Profile '{return_value.name}' added successfully with ID '{return_value.id}'.")
-
-        if return_value and type(return_value) is Profile:
-            return return_value
-        else:
+        if not (response.header.ok and response.result and response.result.items[0].id):
             return None
+
+        return_value = self._wait_until_profile_listed(response.result.items[0].id)
+        if not return_value:
+            raise ValueError("Profile not found after adding.")
+        self._logger.debug(f"Profile '{return_value.name}' added successfully with ID '{return_value.id}'.")
+        return return_value
 
     def update_profile(self, profile: Profile) -> Profile | None:
         """Update a Profile in the VideoIPath System.
@@ -188,15 +181,10 @@ class ProfileAPI:
         response = self.vip_connector.rest.patch("/rest/v2/data/config/pathman/profiles", body)
 
         # Check if response is OK and if the Profile was updated, then fetch the Profile by ID and return it
-        if response.header.ok and response.result:
-            print(response.result.items[0].id)
-            if response.result.items[0].id:
-                return_value = self.get_profile_by_id(response.result.items[0].id)
-
-        if return_value and type(return_value) is Profile:
-            return return_value
-        else:
+        if not (response.header.ok and response.result and response.result.items[0].id):
             return None
+
+        return self._wait_until_profile_listed(response.result.items[0].id)
 
     def remove_profile(self, profile: Profile | list[Profile]):
         """Remove a Profile from the VideoIPath System.
@@ -335,3 +323,40 @@ class ProfileAPI:
                 return 1
         else:
             raise ValueError("Invalid mode provided. Please provide 'build_in' or 'enhanced'.")
+
+    def _fetch_profile_by_id(self, profile_id: str) -> Profile | None:
+        """Read a Profile by its ID; `None` if the server does not list it."""
+        response = self.vip_connector.rest.get(f"/rest/v2/data/config/pathman/profiles/* where _id='{profile_id}' /**")
+        data = self._validate_response(response)
+
+        if len(data) > 1:
+            raise ValueError(f"Multiple Profiles found with ID '{profile_id}'.")
+        return Profile(**data[0]) if data else None
+
+    def _wait_until_profile_listed(self, profile_id: str) -> Profile | None:
+        """Read a just-written Profile back, waiting (bounded) until the server lists it.
+
+        The server lists a just-added Profile asynchronously: on a busy VideoIPath 2024.4.30 the read
+        right after the PATCH did not find it yet. Returns `None` if it is still not listed.
+        """
+        self._logger.debug(f"Requesting Profile with id '{profile_id}'")
+
+        for attempt in range(1, _PROFILE_LOOKUP_ATTEMPTS + 1):
+            profile = self._fetch_profile_by_id(profile_id)
+            if profile:
+                return profile
+            if attempt < _PROFILE_LOOKUP_ATTEMPTS:
+                self._logger.debug(
+                    f"Profile '{profile_id}' not listed yet, retrying ({attempt}/{_PROFILE_LOOKUP_ATTEMPTS}) ..."
+                )
+                time.sleep(_PROFILE_LOOKUP_DELAY)
+
+        self._logger.warning(f"No Profile found with ID '{profile_id}'.")
+        return None
+
+
+# --- Internal ---
+
+# Reading back a just-written Profile until the server lists it: attempts and delay in seconds (about 10 s in all).
+_PROFILE_LOOKUP_ATTEMPTS = 20
+_PROFILE_LOOKUP_DELAY = 0.5
