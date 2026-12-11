@@ -47,10 +47,11 @@ class UacEditableModel(InternalModel, ABC):
         *,
         adapt: Callable[[Any], _T] | None = None,
     ) -> _T:
+        # ``adapt`` copies mutable values, staged or read: changing a returned object in place must not
+        # change the snapshot's record (it is the conflict baseline) or the staged edit.
         staged = self._staged(field)
-        if staged is not _STAGED_MISSING:
-            return adapt(staged) if adapt is not None else staged
-        return fallback()
+        value = staged if staged is not _STAGED_MISSING else fallback()
+        return adapt(value) if adapt is not None else value
 
 
 class UacDescription(UacApiBaseModel):

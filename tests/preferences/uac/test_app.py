@@ -108,3 +108,24 @@ def test_refresh_is_guarded_by_pending_edits(app: UacApp) -> None:
 
     app.refresh(discard_pending=True)
     assert user.active is True
+
+
+def test_changing_a_returned_value_in_place_does_not_change_the_snapshot(app: UacApp, rest: FakeRest) -> None:
+    role = app.get_role("role-read")
+    template = app.get_permission_template("template-read")
+    resource = app.get_resource("device", "device1")
+    assert role is not None and template is not None
+
+    role.permissions.by_resource_type.clear()
+    template.domain_permissions.home.role_ids.append("role-other")
+    resource.domains.clear()
+
+    assert set(role.permissions.by_resource_type) == {"device"}
+    assert template.domain_permissions.home.role_ids == ["role-read"]
+    assert resource.domains == ["grp:default", "grp:00000000-0000-4000-8000-00000000000a"]
+
+    permissions = role.permissions  # a copy: editing it and setting it back is a normal update
+    permissions.by_resource_type["profile"] = permissions.by_resource_type["device"]
+    role.permissions = permissions
+    app.update(role)  # no false conflict: the baseline was not changed in place
+    assert set(rest.role("role-read")["permissions"]["byResourceType"]) == {"device", "profile"}
