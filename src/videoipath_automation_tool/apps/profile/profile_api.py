@@ -6,6 +6,7 @@ from deepdiff.diff import DeepDiff
 
 from videoipath_automation_tool.apps.preferences.model import *
 from videoipath_automation_tool.apps.profile.model.profile_model import Profile, SuperProfile
+from videoipath_automation_tool.apps.profile.model.profile_unknown_fields import KNOWN_UNTYPED_FIELDS, unknown_fields
 from videoipath_automation_tool.connector.models.request_rest_v2 import RequestV2Patch
 from videoipath_automation_tool.connector.models.response_rest_v2 import ResponseV2Get
 from videoipath_automation_tool.connector.vip_connector import VideoIPathConnector
@@ -25,6 +26,7 @@ class ProfileAPI:
         # --- Setup Logging ---
         self._logger = logger or create_fallback_logger("videoipath_automation_tool_profile_api")
         self.vip_connector = vip_connector
+        self._reported_fields: set[str] = set()
 
         self._logger.debug("Profile API logger initialized.")
 
@@ -95,7 +97,7 @@ class ProfileAPI:
             self._logger.warning("No Profiles found. Returning None.")
             return None
         else:
-            return [Profile.model_validate(item) for item in data]
+            return [self._to_profile(item) for item in data]
 
     def get_profile_by_name(self, name: str) -> Profile | list[Profile] | None:
         """
@@ -118,10 +120,10 @@ class ProfileAPI:
             return None
         elif len(data) == 1:
             self._logger.debug(f"Profile found with name '{name}'. Returning Profile.")
-            return Profile(**data[0])
+            return self._to_profile(data[0])
         else:
             self._logger.warning(f"Multiple Profiles found with name '{name}'. Returning list of Profiles.")
-            return [Profile.model_validate(item) for item in data]
+            return [self._to_profile(item) for item in data]
 
     def get_profile_by_id(self, profile_id: str) -> Profile | None:
         """
@@ -143,7 +145,7 @@ class ProfileAPI:
             return None
         elif len(data) == 1:
             self._logger.debug(f"Profile found with ID '{profile_id}'. Returning Profile.")
-            return Profile(**data[0])
+            return self._to_profile(data[0])
         elif len(data) > 1:
             raise ValueError(f"Multiple Profiles found with ID '{profile_id}'.")
 
@@ -335,3 +337,24 @@ class ProfileAPI:
                 return 1
         else:
             raise ValueError("Invalid mode provided. Please provide 'build_in' or 'enhanced'.")
+
+    # --- Internal ---
+
+    def _to_profile(self, data: dict) -> Profile:
+        """Validate a profile from the API and report fields the model does not type (once per field)."""
+        profile = Profile.model_validate(data)
+        for path in unknown_fields(profile):
+            if path in self._reported_fields:
+                continue
+            self._reported_fields.add(path)
+            if path in KNOWN_UNTYPED_FIELDS:
+                self._logger.debug(
+                    f"Profile field '{path}' is not typed in the model; it is kept and sent back unchanged."
+                )
+            else:
+                version = getattr(self.vip_connector, "videoipath_version", "") or "unknown version"
+                self._logger.warning(
+                    f"Profile field '{path}' is not in the model (VideoIPath {version}); "
+                    "it is kept and sent back unchanged."
+                )
+        return profile
