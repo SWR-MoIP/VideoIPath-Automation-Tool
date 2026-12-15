@@ -108,11 +108,11 @@ class UacUser(UacEditableModel):
         self._stage("homeDomain", value)
 
     @property
-    def is_admin(self) -> bool:
-        return self._staged_or("isAdmin", lambda: self.record.is_admin)
+    def admin(self) -> bool:
+        return self._staged_or("isAdmin", lambda: self.record.admin)
 
-    @is_admin.setter
-    def is_admin(self, value: bool) -> None:
+    @admin.setter
+    def admin(self, value: bool) -> None:
         self._stage("isAdmin", value)
 
     @property

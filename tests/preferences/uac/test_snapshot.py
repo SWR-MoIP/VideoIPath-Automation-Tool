@@ -124,7 +124,7 @@ def test_full_user_load_marks_every_user_detailed(snapshot: UacSnapshot, rest: F
     snapshot.ensure_user_details(["user-a"])
 
     assert rest.get_calls == [
-        "/rest/v2/data/status/userman/users/*/*/.../authState/**/.../.../permissions/**",
+        "/rest/v2/data/status/userman/users/*/*/.../authState/**/.../ldapServers/**/.../.../permissions/**",
         "/rest/v2/data/status/userman/users/**",
     ]
 

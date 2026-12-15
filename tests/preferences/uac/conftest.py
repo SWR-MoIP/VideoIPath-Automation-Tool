@@ -209,7 +209,7 @@ _NEW_IDS = {
     "permissionTemplates": "permissionTemplates-new-{index}",
     "domains": "grp:new-{index}",
 }
-_SKELETON_OBJECTS = {"authState", "permissions"}
+_SKELETON_OBJECTS = {"authState", "ldapServers", "permissions"}
 
 
 def _section(path: str) -> tuple[str, tuple[str, ...]]:
