@@ -10,13 +10,6 @@ from videoipath_automation_tool.apps.preferences.uac.model.common import (
 )
 
 
-class UacApiDomain(UacApiBaseModel):
-    id: str = Field(alias="_id")
-    revision: str = Field(alias="_rev")
-    vid: str | None = Field(default=None, alias="_vid")
-    description: UacDescription = Field(default_factory=UacDescription, alias="desc")
-
-
 class UacApiRole(UacApiBaseModel):
     id: str = Field(alias="_id")
     revision: str = Field(alias="_rev")
@@ -35,6 +28,26 @@ class UacApiPermissionTemplate(UacApiBaseModel):
         default_factory=UacDomainPermissions,
         alias="domainPermissions",
     )
+
+
+class UacApiDomain(UacApiBaseModel):
+    id: str = Field(alias="_id")
+    revision: str = Field(alias="_rev")
+    vid: str | None = Field(default=None, alias="_vid")
+    description: UacDescription = Field(default_factory=UacDescription, alias="desc")
+
+
+class UacApiResource(UacApiBaseModel):
+    """Domain memberships of one resource: a ``localDomainMemberships`` item.
+
+    ``id`` is ``<resource type>:<resource id>``, e.g. ``device:device1`` or ``profile:<uuid>``.
+    A resource without memberships has no item at all; the server rejects an empty ``domains``.
+    """
+
+    id: str = Field(alias="_id")
+    revision: str = Field(alias="_rev")
+    vid: str | None = Field(default=None, alias="_vid")
+    domains: list[str] = Field(default_factory=list)
 
 
 class UacApiLdapServer(UacApiBaseModel):
@@ -92,6 +105,7 @@ __all__ = [
     "UacApiPasswordPolicy",
     "UacApiPermissionTemplate",
     "UacApiPermissionTemplateWrite",
+    "UacApiResource",
     "UacApiRole",
     "UacApiRoleWrite",
 ]

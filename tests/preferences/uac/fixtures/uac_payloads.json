@@ -64,25 +64,6 @@
       }
     }
   },
-  "domains": {
-    "config": {
-      "domainman": {
-        "domains": {
-          "_items": [
-            {
-              "_id": "grp:domain-a",
-              "_rev": "2-00000000-0000-4000-8000-000000000003",
-              "_vid": "grp:domain-a",
-              "desc": {
-                "label": "Site A",
-                "desc": "Synthetic domain"
-              }
-            }
-          ]
-        }
-      }
-    }
-  },
   "roles": {
     "config": {
       "security": {
@@ -183,6 +164,388 @@
           "minLength": 12,
           "numeric": true,
           "specialChar": true
+        }
+      }
+    }
+  },
+  "domains": {
+    "config": {
+      "domainman": {
+        "domains": {
+          "_items": [
+            {
+              "_id": "grp:default",
+              "_rev": "1-00000000-0000-4000-8000-000000000001",
+              "_vid": "grp:default",
+              "desc": {
+                "desc": "Default domain for users in system.",
+                "label": "Default"
+              }
+            },
+            {
+              "_id": "grp:00000000-0000-4000-8000-00000000000a",
+              "_rev": "1-00000000-0000-4000-8000-000000000002",
+              "_vid": "grp:00000000-0000-4000-8000-00000000000a",
+              "desc": {
+                "desc": "",
+                "label": "domain-a"
+              }
+            },
+            {
+              "_id": "grp:00000000-0000-4000-8000-00000000000b",
+              "_rev": "1-00000000-0000-4000-8000-000000000003",
+              "_vid": "grp:00000000-0000-4000-8000-00000000000b",
+              "desc": {
+                "desc": "site-a",
+                "label": "domain-b"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "resources": {
+    "config": {
+      "domainman": {
+        "localDomainMemberships": {
+          "_items": [
+            {
+              "_id": "device:device1",
+              "_rev": "1-00000000-0000-4000-8000-000000000004",
+              "_vid": "device:device1",
+              "domains": [
+                "grp:default",
+                "grp:00000000-0000-4000-8000-00000000000a"
+              ]
+            },
+            {
+              "_id": "profile:00000000-0000-4000-8000-0000000000p1",
+              "_rev": "1-00000000-0000-4000-8000-000000000005",
+              "_vid": "profile:00000000-0000-4000-8000-0000000000p1",
+              "domains": [
+                "grp:00000000-0000-4000-8000-00000000000b"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "securityEnums": {
+    "status": {
+      "system": {
+        "enums": {
+          "security": {
+            "domainMode": {
+              "domainAutomatic": {
+                "desc": {
+                  "desc": "This resource may be part of domains, but these cannot be configured. Permissions may be configured.",
+                  "label": "Domain resource with automatic domain membership"
+                },
+                "label": "domainAutomatic",
+                "value": 4
+              },
+              "fixed": {
+                "desc": {
+                  "desc": "This resource may have domain membership reported, but it is fixed and cannot be edited.",
+                  "label": "Fixed resource"
+                },
+                "label": "fixed",
+                "value": 2
+              },
+              "global": {
+                "desc": {
+                  "desc": "This resource is global and is not associated with any custom domain. Domain membership cannot be defined explicitly.",
+                  "label": "Global resource"
+                },
+                "label": "global",
+                "value": 3
+              },
+              "normal": {
+                "desc": {
+                  "desc": "This resource is part of one or more domains. Domain membership can be edited.",
+                  "label": "Domain resource"
+                },
+                "label": "normal",
+                "value": 1
+              }
+            },
+            "resourceCategory": {
+              "apps": {
+                "desc": {
+                  "desc": "",
+                  "label": "Apps"
+                },
+                "label": "apps",
+                "value": 0
+              },
+              "devices": {
+                "desc": {
+                  "desc": "",
+                  "label": "Device"
+                },
+                "label": "devices",
+                "value": 11
+              },
+              "networkServices": {
+                "desc": {
+                  "desc": "",
+                  "label": "Network Services"
+                },
+                "label": "networkServices",
+                "value": 12
+              },
+              "security": {
+                "desc": {
+                  "desc": "",
+                  "label": "Security"
+                },
+                "label": "security",
+                "value": 10
+              }
+            },
+            "resourceType": {
+              "device": {
+                "desc": {
+                  "desc": "",
+                  "label": "Device Driver"
+                },
+                "label": "device",
+                "props": {
+                  "category": "devices",
+                  "security": {
+                    "domainMode": "normal",
+                    "verbs": {
+                      "create": {
+                        "descriptor": {
+                          "desc": "Provides create/delete access towards a resource",
+                          "label": "Create/Delete"
+                        },
+                        "sortOrder": 2
+                      },
+                      "execute": {
+                        "descriptor": {
+                          "desc": "Allows for execution of a certain action/resource type",
+                          "label": "Execute"
+                        },
+                        "sortOrder": 3
+                      },
+                      "read": {
+                        "descriptor": {
+                          "desc": "Provides read right towards a resource",
+                          "label": "Read"
+                        },
+                        "sortOrder": 0
+                      },
+                      "update": {
+                        "descriptor": {
+                          "desc": "Provides update/modification access towards a resource",
+                          "label": "Edit"
+                        },
+                        "sortOrder": 1
+                      }
+                    }
+                  }
+                },
+                "value": 200
+              },
+              "profile": {
+                "desc": {
+                  "desc": "",
+                  "label": "Profile"
+                },
+                "label": "profile",
+                "props": {
+                  "category": "networkServices",
+                  "security": {
+                    "domainMode": "normal",
+                    "verbs": {
+                      "create": {
+                        "descriptor": {
+                          "desc": "Provides create/delete access towards a resource",
+                          "label": "Create/Delete"
+                        },
+                        "sortOrder": 2
+                      },
+                      "read": {
+                        "descriptor": {
+                          "desc": "Provides read right towards a resource",
+                          "label": "Read"
+                        },
+                        "sortOrder": 0
+                      },
+                      "update": {
+                        "descriptor": {
+                          "desc": "Provides update/modification access towards a resource",
+                          "label": "Edit"
+                        },
+                        "sortOrder": 1
+                      }
+                    }
+                  }
+                },
+                "value": 104
+              },
+              "deviceMatrix": {
+                "desc": {
+                  "desc": "",
+                  "label": "Device Matrix"
+                },
+                "label": "deviceMatrix",
+                "props": {
+                  "category": "devices",
+                  "security": {
+                    "domainMode": "domainAutomatic",
+                    "verbs": {
+                      "create": {
+                        "descriptor": {
+                          "desc": "Provides create/delete access towards a resource",
+                          "label": "Create/Delete"
+                        },
+                        "sortOrder": 2
+                      },
+                      "execute": {
+                        "descriptor": {
+                          "desc": "Allows for execution of a certain action/resource type",
+                          "label": "Execute"
+                        },
+                        "sortOrder": 3
+                      },
+                      "read": {
+                        "descriptor": {
+                          "desc": "Provides read right towards a resource",
+                          "label": "Read"
+                        },
+                        "sortOrder": 0
+                      },
+                      "update": {
+                        "descriptor": {
+                          "desc": "Provides update/modification access towards a resource",
+                          "label": "Edit"
+                        },
+                        "sortOrder": 1
+                      }
+                    }
+                  }
+                },
+                "value": 201
+              },
+              "srvConn": {
+                "desc": {
+                  "desc": "",
+                  "label": "Connection"
+                },
+                "label": "srvConn",
+                "props": {
+                  "category": "networkServices",
+                  "security": {
+                    "domainMode": "domainAutomatic",
+                    "verbs": {
+                      "create": {
+                        "descriptor": {
+                          "desc": "Provides create/delete access towards a resource",
+                          "label": "Create/Delete"
+                        },
+                        "sortOrder": 2
+                      },
+                      "update": {
+                        "descriptor": {
+                          "desc": "Provides update/modification access towards a resource",
+                          "label": "Edit"
+                        },
+                        "sortOrder": 1
+                      }
+                    }
+                  }
+                },
+                "value": 100
+              },
+              "appConnect": {
+                "desc": {
+                  "desc": "",
+                  "label": "Connect"
+                },
+                "label": "appConnect",
+                "props": {
+                  "category": "apps",
+                  "security": {
+                    "domainMode": "global",
+                    "verbs": {
+                      "read": {
+                        "descriptor": {
+                          "desc": "Provides read right towards a resource",
+                          "label": "Read"
+                        },
+                        "sortOrder": 0
+                      }
+                    }
+                  }
+                },
+                "value": 503
+              },
+              "appInspect": {
+                "desc": {
+                  "desc": "",
+                  "label": "Inspect"
+                },
+                "label": "appInspect",
+                "props": {
+                  "category": "apps",
+                  "security": {
+                    "domainMode": "global",
+                    "verbs": {
+                      "read": {
+                        "descriptor": {
+                          "desc": "Provides read right towards a resource",
+                          "label": "Read"
+                        },
+                        "sortOrder": 0
+                      }
+                    }
+                  }
+                },
+                "value": 516
+              },
+              "secUser": {
+                "desc": {
+                  "desc": "",
+                  "label": "User"
+                },
+                "label": "secUser",
+                "props": {
+                  "category": "security",
+                  "security": {
+                    "domainMode": "fixed",
+                    "verbs": {
+                      "create": {
+                        "descriptor": {
+                          "desc": "Provides create/delete access towards a resource",
+                          "label": "Create/Delete"
+                        },
+                        "sortOrder": 2
+                      },
+                      "read": {
+                        "descriptor": {
+                          "desc": "Provides read right towards a resource",
+                          "label": "Read"
+                        },
+                        "sortOrder": 0
+                      },
+                      "update": {
+                        "descriptor": {
+                          "desc": "Provides update/modification access towards a resource",
+                          "label": "Edit"
+                        },
+                        "sortOrder": 1
+                      }
+                    }
+                  }
+                },
+                "value": 300
+              }
+            }
+          }
         }
       }
     }

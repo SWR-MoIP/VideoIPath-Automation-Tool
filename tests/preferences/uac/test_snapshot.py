@@ -1,137 +1,149 @@
 from __future__ import annotations
 
-from typing import Any
+from types import SimpleNamespace
 
-from videoipath_automation_tool.apps.preferences.uac.errors import UacRequestError
-from videoipath_automation_tool.apps.preferences.uac.model import (
-    UacApiDomain,
-    UacApiLdapServer,
-    UacApiPasswordPolicy,
-    UacApiPermissionTemplate,
-    UacApiRole,
-    UacApiUser,
-    UacAuthMethod,
-)
+import pytest
+
+from videoipath_automation_tool.apps.preferences.uac import domain as uac_domain
+from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
+from videoipath_automation_tool.apps.preferences.uac.errors import UacPendingEditsError
+from videoipath_automation_tool.apps.preferences.uac.model import UacAuthMethod
 from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSnapshot
 
-
-class FakeUacAPI:
-    def __init__(self, payloads: dict[str, dict[str, Any]]) -> None:
-        self.payloads = payloads
-        self.calls: list[str] = []
-        self.fail_users = False
-
-    def get_users(
-        self,
-        *,
-        detail: bool = False,
-        user_ids: list[str] | None = None,
-    ) -> list[UacApiUser]:
-        if self.fail_users:
-            raise UacRequestError("Synthetic users failure")
-        self.calls.append("users:detail" if detail else "users")
-        items = self.payloads["users"]["status"]["userman"]["users"]["_items"]
-        records = [UacApiUser.model_validate(item) for item in items]
-        return [record for record in records if user_ids is None or record.id in user_ids]
-
-    def get_domains(self) -> list[UacApiDomain]:
-        self.calls.append("domains")
-        items = self.payloads["domains"]["config"]["domainman"]["domains"]["_items"]
-        return [UacApiDomain.model_validate(item) for item in items]
-
-    def get_roles(self) -> list[UacApiRole]:
-        self.calls.append("roles")
-        items = self.payloads["roles"]["config"]["security"]["users"]["roles"]["_items"]
-        return [UacApiRole.model_validate(item) for item in items]
-
-    def get_permission_templates(self) -> list[UacApiPermissionTemplate]:
-        self.calls.append("permission_templates")
-        items = self.payloads["permissionTemplates"]["config"]["security"]["users"]["permissionTemplates"]["_items"]
-        return [UacApiPermissionTemplate.model_validate(item) for item in items]
-
-    def get_ldap_servers(self) -> list[UacApiLdapServer]:
-        self.calls.append("ldap_servers")
-        items = self.payloads["ldapServers"]["config"]["userman"]["ldapservers"]["_items"]
-        return [UacApiLdapServer.model_validate(item) for item in items]
-
-    def get_password_policy(self) -> UacApiPasswordPolicy:
-        self.calls.append("password_policy")
-        value = self.payloads["passwordPolicy"]["status"]["userman"]["passwordPolicy"]
-        return UacApiPasswordPolicy.model_validate(value)
+from .conftest import FakeRest
 
 
-def test_sections_load_lazily_and_are_cached(uac_payloads: dict[str, dict[str, Any]]) -> None:
-    api = FakeUacAPI(uac_payloads)
-    snapshot = UacSnapshot(api)  # type: ignore[arg-type]
+@pytest.fixture
+def snapshot(rest: FakeRest) -> UacSnapshot:
+    return UacSnapshot(UacAPI(SimpleNamespace(rest=rest)))  # type: ignore[arg-type]
 
+
+def test_sections_load_lazily_and_are_cached(snapshot: UacSnapshot, rest: FakeRest) -> None:
     assert snapshot.get_user("user-a") is not None
     assert snapshot.get_user("user-a") is snapshot.get_user("user-a")
-    assert api.calls == ["users"]
+    assert len(rest.get_calls) == 1
 
     assert snapshot.roles[0].name == "Read Access"
-    assert api.calls == ["users", "roles"]
+    assert len(rest.get_calls) == 2
 
 
-def test_domain_view_resolves_refreshed_revision(uac_payloads: dict[str, dict[str, Any]]) -> None:
-    api = FakeUacAPI(uac_payloads)
-    snapshot = UacSnapshot(api)  # type: ignore[arg-type]
+def test_views_are_built_once_per_entity(snapshot: UacSnapshot, monkeypatch: pytest.MonkeyPatch) -> None:
+    built: list[str] = []
+
+    class CountingUser(uac_domain.UacUser):
+        def __init__(self, **data: object) -> None:
+            built.append(str(data["id"]))
+            super().__init__(**data)
+
+    monkeypatch.setattr(uac_domain, "UacUser", CountingUser)
+
+    for _ in range(3):
+        snapshot.get_user("user-a")
+    assert len(snapshot.users) == 2
+
+    assert built == ["user-a", "user-b"]
+
+
+def test_views_keep_identity_across_refresh(snapshot: UacSnapshot, rest: FakeRest) -> None:
     user = snapshot.get_user("user-a")
     assert user is not None
-    assert user.revision.endswith("0001")
+    rest.bump(rest.user("user-a"), fullName="Refreshed User")
 
-    uac_payloads["users"]["status"]["userman"]["users"]["_items"][0]["_rev"] = "2-00000000-0000-4000-8000-000000000006"
     snapshot.refresh("users")
 
-    assert user.revision.endswith("0006")
-    assert api.calls == ["users", "users"]
-
-
-def test_stale_section_self_heals_on_lazy_read(uac_payloads: dict[str, dict[str, Any]]) -> None:
-    api = FakeUacAPI(uac_payloads)
-    snapshot = UacSnapshot(api)  # type: ignore[arg-type]
-    user = snapshot.get_user("user-a")
-    assert user is not None
-
-    api.fail_users = True
-    assert len(snapshot.apply_post_commit({"users"}, entity_ids={"users": {"user-a"}})) == 1
-    uac_payloads["users"]["status"]["userman"]["users"]["_items"][0]["fullName"] = "Refreshed User"
-
-    api.fail_users = False
     assert snapshot.get_user("user-a") is user
     assert user.full_name == "Refreshed User"
 
 
-def test_user_detail_is_loaded_on_demand(uac_payloads: dict[str, dict[str, Any]]) -> None:
-    api = FakeUacAPI(uac_payloads)
-    snapshot = UacSnapshot(api)  # type: ignore[arg-type]
+def test_refresh_refuses_while_edits_are_pending(snapshot: UacSnapshot, rest: FakeRest) -> None:
+    user = snapshot.get_user("user-a")
+    assert user is not None
+    user.active = False
+    calls_before = len(rest.get_calls)
 
+    with pytest.raises(UacPendingEditsError, match="user user-a") as error:
+        snapshot.refresh()
+
+    assert error.value.keys == [("user", "user-a")]
+    assert len(rest.get_calls) == calls_before
+    assert user.active is False
+
+
+def test_refresh_of_other_sections_ignores_pending_user_edits(snapshot: UacSnapshot) -> None:
+    user = snapshot.get_user("user-a")
+    assert user is not None
+    user.active = False
+
+    snapshot.refresh("roles")
+
+    assert user.active is False
+
+
+def test_refresh_can_discard_pending_edits(snapshot: UacSnapshot) -> None:
+    user = snapshot.get_user("user-a")
+    assert user is not None
+    user.active = False
+
+    snapshot.refresh(discard_pending=True)
+
+    assert user.active is True
+    assert snapshot.pending_keys == []
+
+
+def test_stale_section_self_heals_on_lazy_read(snapshot: UacSnapshot, rest: FakeRest) -> None:
+    user = snapshot.get_user("user-a")
+    assert user is not None
+    rest.fail_get = "/userman/users/"
+    assert len(snapshot.apply_post_commit({"users"}, entity_ids={"users": {"user-a"}})) == 1
+
+    rest.fail_get = None
+    rest.bump(rest.user("user-a"), fullName="Refreshed User")
+
+    assert snapshot.get_user("user-a") is user
+    assert user.full_name == "Refreshed User"
+
+
+def test_users_load_as_skeleton_and_details_on_demand(snapshot: UacSnapshot, rest: FakeRest) -> None:
+    rest.user("user-a")["appPrefs"] = {"theme": "dark"}
+    user = snapshot.get_user("user-a")
+    assert user is not None
+    assert user.record.app_preferences == {}
+
+    snapshot.ensure_user_details(["user-a", "user-b"])
+    snapshot.ensure_user_details(["user-a"])
+
+    assert user.record.app_preferences == {"theme": "dark"}
+    assert rest.get_calls[1:] == [
+        "/rest/v2/data/status/userman/users/* where _id='user-a' or _id='user-b' /**",
+    ]
+
+
+def test_full_user_load_marks_every_user_detailed(snapshot: UacSnapshot, rest: FakeRest) -> None:
     assert snapshot.get_users()
     assert snapshot.get_users(detail=True)
+    snapshot.ensure_user_details(["user-a"])
 
-    assert api.calls == ["users", "users:detail"]
+    assert rest.get_calls == [
+        "/rest/v2/data/status/userman/users/*/*/.../authState/**/.../.../permissions/**",
+        "/rest/v2/data/status/userman/users/**",
+    ]
 
 
-def test_editable_views_stage_changes_for_read_your_writes(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    snapshot = UacSnapshot(FakeUacAPI(uac_payloads))  # type: ignore[arg-type]
+def test_editable_views_stage_changes_for_read_your_writes(snapshot: UacSnapshot) -> None:
     user = snapshot.get_user("user-a")
-    domain = snapshot.get_domain("grp:domain-a")
     role = snapshot.get_role("role-read")
     template = snapshot.get_permission_template("template-read")
-    assert user is not None and domain is not None and role is not None and template is not None
+    assert user is not None and role is not None and template is not None
 
     user.auth_method = UacAuthMethod.LDAP
     user.active = False
     user.password = "test-password"
-    domain.name = "Renamed domain"
     role.description = "Updated role"
     template.description = "Updated template"
 
     assert user.auth_method is UacAuthMethod.LDAP
     assert user.active is False
     assert user.password is None
-    assert domain.name == "Renamed domain"
     assert role.description == "Updated role"
     assert template.description == "Updated template"
     assert snapshot.get_staged_edits("user", user.id) == {
@@ -141,14 +153,19 @@ def test_editable_views_stage_changes_for_read_your_writes(
     }
 
 
-def test_read_only_sections_parse_without_exposing_ldap_password(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    snapshot = UacSnapshot(FakeUacAPI(uac_payloads))  # type: ignore[arg-type]
+def test_restage_keeps_newer_edits_and_unstage_keeps_changed_ones(snapshot: UacSnapshot) -> None:
+    snapshot.stage_edit("user", "user-a", "active", True)
 
+    snapshot.restage("user", "user-a", {"active": False, "fullName": "Retry"})
+    assert snapshot.get_staged_edits("user", "user-a") == {"active": True, "fullName": "Retry"}
+
+    snapshot.unstage("user", "user-a", {"active": False, "fullName": "Retry"})
+    assert snapshot.get_staged_edits("user", "user-a") == {"active": True}
+
+
+def test_read_only_sections_parse_without_exposing_ldap_password(snapshot: UacSnapshot) -> None:
     server = snapshot.ldap_servers[0]
-    policy = snapshot.password_policy
 
     assert server.host == "ldap.example"
     assert "password" not in repr(server)
-    assert policy.min_length == 12
+    assert snapshot.password_policy.min_length == 12

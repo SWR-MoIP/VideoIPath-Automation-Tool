@@ -6,11 +6,15 @@ from videoipath_automation_tool.apps.preferences.uac.api import UacAPI
 from videoipath_automation_tool.apps.preferences.uac.snapshot import UacSection, UacSnapshot
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from videoipath_automation_tool.apps.preferences.uac.domain import (
         UacDomain,
         UacLdapServer,
         UacPasswordPolicy,
         UacPermissionTemplate,
+        UacResource,
+        UacResourceType,
         UacRole,
         UacUser,
     )
@@ -25,9 +29,14 @@ class UacReadMixin:
     _uac_api: UacAPI
     _snapshot: UacSnapshot | None
 
-    def refresh(self: _HasUacReadState, section: UacSection | None = None) -> None:
-        """Refresh a loaded UAC section, or all sections that have already been loaded."""
-        self._get_snapshot().refresh(section)
+    def refresh(self: _HasUacReadState, section: UacSection | None = None, *, discard_pending: bool = False) -> None:
+        """Reload one UAC section, or every section loaded so far.
+
+        Raises:
+            UacPendingEditsError: setter edits are pending for the refreshed section(s). Commit them
+                with :meth:`update`, or pass ``discard_pending=True`` to drop them.
+        """
+        self._get_snapshot().refresh(section, discard_pending=discard_pending)
 
     @property
     def users(self: _HasUacReadState) -> list[UacUser]:
@@ -41,19 +50,6 @@ class UacReadMixin:
 
     def find_user_by_name(self: _HasUacReadState, name: str) -> UacUser | None:
         return self._get_snapshot().find_user_by_name(name)
-
-    @property
-    def domains(self: _HasUacReadState) -> list[UacDomain]:
-        return self.get_domains()
-
-    def get_domains(self: _HasUacReadState) -> list[UacDomain]:
-        return self._get_snapshot().get_domains()
-
-    def get_domain(self: _HasUacReadState, domain_id: str) -> UacDomain | None:
-        return self._get_snapshot().get_domain(domain_id)
-
-    def find_domain_by_name(self: _HasUacReadState, name: str) -> UacDomain | None:
-        return self._get_snapshot().find_domain_by_name(name)
 
     @property
     def roles(self: _HasUacReadState) -> list[UacRole]:
@@ -81,6 +77,53 @@ class UacReadMixin:
     def find_permission_template_by_name(self: _HasUacReadState, name: str) -> UacPermissionTemplate | None:
         return self._get_snapshot().find_permission_template_by_name(name)
 
+    # --- Domains ---
+
+    @property
+    def domains(self: _HasUacReadState) -> list[UacDomain]:
+        return self._get_snapshot().get_domains()
+
+    def get_domains(self: _HasUacReadState) -> list[UacDomain]:
+        return self._get_snapshot().get_domains()
+
+    def get_domain(self: _HasUacReadState, domain_id: str) -> UacDomain | None:
+        return self._get_snapshot().get_domain(domain_id)
+
+    def find_domain_by_name(self: _HasUacReadState, name: str) -> UacDomain | None:
+        return self._get_snapshot().find_domain_by_name(name)
+
+    def resolve_domain_ids(self: _HasUacReadState, domains: Iterable[UacDomain | str]) -> list[str]:
+        """Domain ids for domain objects, ids or names.
+
+        Raises:
+            UacEntityNotFoundError: a domain does not exist.
+            ValueError: a name matches several domains.
+        """
+        return self._get_snapshot().resolve_domain_ids(domains)
+
+    def get_domain_names(self: _HasUacReadState, domain_ids: Iterable[str]) -> list[str]:
+        """Domain names for ``domain_ids``, in the same order."""
+        return self._get_snapshot().get_domain_names(domain_ids)
+
+    # --- Resources (domain memberships) ---
+
+    @property
+    def resources(self: _HasUacReadState) -> list[UacResource]:
+        return self._get_snapshot().get_resources()
+
+    def get_resources(self: _HasUacReadState) -> list[UacResource]:
+        """Every resource that is a member of at least one domain."""
+        return self._get_snapshot().get_resources()
+
+    def get_resource(self: _HasUacReadState, resource_type: str, resource_id: str) -> UacResource:
+        """Domain memberships of one resource, e.g. ``get_resource("device", "device1")`` or ``("profile", id)``.
+
+        Always returns a view; a resource without memberships has ``domains == []``.
+        """
+        return self._get_snapshot().get_resource(resource_type, resource_id)
+
+    # --- Read-only configuration ---
+
     @property
     def ldap_servers(self: _HasUacReadState) -> list[UacLdapServer]:
         return self.get_ldap_servers()
@@ -94,6 +137,23 @@ class UacReadMixin:
 
     def get_password_policy(self: _HasUacReadState) -> UacPasswordPolicy:
         return self._get_snapshot().get_password_policy()
+
+    # --- Permission catalog ---
+
+    @property
+    def resource_types(self: _HasUacReadState) -> list[UacResourceType]:
+        """Resource types this server knows: what role permissions and domain memberships may use.
+
+        Read from the server, because the catalog differs between VideoIPath versions.
+        """
+        return self._get_snapshot().get_resource_types()
+
+    def get_resource_types(self: _HasUacReadState) -> list[UacResourceType]:
+        return self._get_snapshot().get_resource_types()
+
+    def get_resource_type(self: _HasUacReadState, type_id: str) -> UacResourceType | None:
+        """One resource type by id, e.g. ``get_resource_type("device")``; ``None`` if this server has no such type."""
+        return self._get_snapshot().get_resource_type(type_id)
 
     def _get_snapshot(self: _HasUacReadState) -> UacSnapshot:
         if self._snapshot is None:

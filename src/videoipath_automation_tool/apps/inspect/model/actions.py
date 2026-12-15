@@ -8,6 +8,7 @@ from videoipath_automation_tool.apps.inspect.model.common import (
     InspectApiBaseModel,
     InspectApiDescriptor,
     InspectApiPostRequestHeader,
+    InspectApiRestV2Header,
     InspectCodecFormat,
     InspectConfigPriority,
     InspectIconSize,
@@ -19,7 +20,6 @@ from videoipath_automation_tool.apps.inspect.model.common import (
     InspectVertexType,
 )
 from videoipath_automation_tool.apps.inspect.model.virtual import InspectApiVirtualDeviceFields
-from videoipath_automation_tool.utils.cross_app_models import ApiResponseBaseModel, ApiResponseDataBaseModel
 
 
 class InspectApiLookupInspectDeviceRequest(InspectApiBaseModel):
@@ -46,15 +46,14 @@ class InspectApiLookupInspectDeviceFields(InspectApiBaseModel):
     virtualDeviceFields: InspectApiVirtualDeviceFields | None = None
 
 
-class InspectApiLookupInspectDeviceResponseData(InspectApiBaseModel, ApiResponseDataBaseModel):
+class InspectApiLookupInspectDeviceResponseData(InspectApiBaseModel):
     assignedTags: InspectApiAssignedTags
     fields: InspectApiLookupInspectDeviceFields
 
 
-class InspectApiLookupInspectDeviceResponse(
-    InspectApiBaseModel, ApiResponseBaseModel[InspectApiLookupInspectDeviceResponseData]
-):
-    pass
+class InspectApiLookupInspectDeviceResponse(InspectApiBaseModel):
+    data: InspectApiLookupInspectDeviceResponseData
+    header: InspectApiRestV2Header
 
 
 # --- Vertex lookup / edit form (also the replaceVertices write shape, verified 2025.4.9) ---
@@ -143,7 +142,7 @@ class InspectApiLookupVerticesRequest(InspectApiBaseModel):
     data: list[str]
 
 
-class InspectApiLookupVertexResponseData(InspectApiBaseModel, ApiResponseDataBaseModel):
+class InspectApiLookupVertexResponseData(InspectApiBaseModel):
     assignedTags: InspectApiAssignedTags | None = None
     context: dict[str, Any] | None = None
     customSchemas: dict[str, Any] = Field(default_factory=dict)
@@ -153,14 +152,14 @@ class InspectApiLookupVertexResponseData(InspectApiBaseModel, ApiResponseDataBas
     vertexType: InspectVertexType | str | None = None
 
 
-class InspectApiLookupVertexResponse(InspectApiBaseModel, ApiResponseBaseModel[InspectApiLookupVertexResponseData]):
-    pass
+class InspectApiLookupVertexResponse(InspectApiBaseModel):
+    data: InspectApiLookupVertexResponseData
+    header: InspectApiRestV2Header
 
 
-class InspectApiLookupVerticesResponse(
-    InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupVertexResponseData]]
-):
-    pass
+class InspectApiLookupVerticesResponse(InspectApiBaseModel):
+    data: dict[str, InspectApiLookupVertexResponseData]
+    header: InspectApiRestV2Header
 
 
 # --- Edge lookup (also the replaceEdges write shape, verified 2025.4.9) ---
@@ -199,10 +198,9 @@ class InspectApiLookupEdgeResponseItem(InspectApiBaseModel):
     toDevice: str | None = None
 
 
-class InspectApiLookupEdgesResponse(
-    InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupEdgeResponseItem]]
-):
-    pass
+class InspectApiLookupEdgesResponse(InspectApiBaseModel):
+    data: dict[str, InspectApiLookupEdgeResponseItem]
+    header: InspectApiRestV2Header
 
 
 class InspectApiLookupSyncInfoRequest(InspectApiBaseModel):
@@ -218,10 +216,9 @@ class InspectApiLookupSyncInfoItem(InspectApiBaseModel):
     update: dict[str, Any] = Field(default_factory=dict)
 
 
-class InspectApiLookupSyncInfoResponse(
-    InspectApiBaseModel, ApiResponseBaseModel[dict[str, InspectApiLookupSyncInfoItem]]
-):
-    pass
+class InspectApiLookupSyncInfoResponse(InspectApiBaseModel):
+    data: dict[str, InspectApiLookupSyncInfoItem]
+    header: InspectApiRestV2Header
 
 
 class InspectApiAddDevicesItem(InspectApiBaseModel):

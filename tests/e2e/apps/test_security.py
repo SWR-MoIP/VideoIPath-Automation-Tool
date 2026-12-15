@@ -1,7 +1,8 @@
 """Focused Security app suite: domain create + device membership assign/clear.
 
-Mirrors ``docs/examples/05_administration/01_security_domains_and_memberships.py``. Uses a
-``topology_builder`` device so memberships attach to a real inventory id. ``E2E-`` domains and
+SecurityApp is deprecated on VideoIPath 2025 and later (UacApp covers it, see ``test_uac.py``) but
+stays supported for 2024 servers, so this suite keeps it working. Uses a
+``inventory_device`` so memberships attach to a real inventory id (works on 2024 too). ``E2E-`` domains and
 devices persist until the next e2e session-start sweep.
 
 Run with::
@@ -15,13 +16,13 @@ import pytest
 
 from videoipath_automation_tool.apps.videoipath_app import VideoIPathApp
 
-from ..helpers import TopologyBuilder, unique_name
+from ..helpers import unique_name
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.filterwarnings("ignore:SecurityApp is deprecated:DeprecationWarning")]
 
 
-def test_domain_and_membership_lifecycle(app: VideoIPathApp, topology_builder: TopologyBuilder) -> None:
-    (device_id,) = topology_builder.add_devices([("SEC-A", 2)])
+def test_domain_and_membership_lifecycle(app: VideoIPathApp, inventory_device: str) -> None:
+    device_id = inventory_device
     domain_name = unique_name("domain")
     domain = app.security.domains.create_domain(name=domain_name, description="E2E security domain")
     assert domain.name == domain_name

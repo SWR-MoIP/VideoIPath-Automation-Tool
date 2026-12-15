@@ -1,22 +1,25 @@
-import pytest
+from __future__ import annotations
 
 from videoipath_automation_tool.utils import cross_app_utils
-from videoipath_automation_tool.utils.cross_app_errors import ApiMalformedResponseError, ApiQueryTooLongError
-from videoipath_automation_tool.utils.cross_app_utils import format_repr
+from videoipath_automation_tool.utils.cross_app_errors import CommitConflict, CommitConflictError
+from videoipath_automation_tool.utils.cross_app_utils import (
+    encode_req_path,
+    field_diffs,
+    format_repr,
+    parse_videoipath_version,
+)
 
 
-def test_encode_preserves_grammar_characters_and_encodes_quotes_and_spaces() -> None:
-    encoded = cross_app_utils.encode_req_path("/a b/*/x,y/'z'/\"q\"")
-    assert "%20" in encoded  # space encoded
-    assert "%22" in encoded  # double-quote encoded
-    assert "/*/" in encoded  # star preserved
-    assert "'z'" in encoded  # single-quote preserved
+def test_encode_preserves_grammar_characters_and_encodes_spaces() -> None:
+    encoded = encode_req_path("/a b/*/x,y/'z'/\"q\"/id:1")
+
+    assert encoded == "/a%20b/*/x,y/'z'/%22q%22/id%3A1"
 
 
-def test_query_too_long_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cross_app_utils, "MAX_QUERY_LENGTH", 10)
-    with pytest.raises(ApiQueryTooLongError, match="Request path is"):
-        cross_app_utils.encode_req_path("demo-url-to-encode-and-throw-error")
+def test_encode_does_not_enforce_the_length_limit() -> None:
+    path = "/" + "a" * (cross_app_utils.MAX_QUERY_LENGTH + 10)
+
+    assert encode_req_path(path) == path
 
 
 def test_format_repr_skips_unavailable_values() -> None:
@@ -33,13 +36,22 @@ def test_format_repr_skips_unavailable_values() -> None:
     assert text == "_Probe(id='a')"
 
 
-def test_required_items_raise_for_malformed_response() -> None:
-    with pytest.raises(ApiMalformedResponseError):
-        cross_app_utils.extract_required_items_from_rsp({}, "status", "users")
-
-
 def test_field_diffs_returns_changed_values() -> None:
-    assert cross_app_utils.field_diffs({"a": 1, "b": "same"}, {"a": 2, "b": "same", "c": True}) == {
+    assert field_diffs({"a": 1, "b": "same"}, {"a": 2, "b": "same", "c": True}) == {
         "a": (1, 2),
         "c": (None, True),
     }
+
+
+def test_commit_conflict_error_lists_conflicting_ids() -> None:
+    error = CommitConflictError([CommitConflict("a", "user", {}), CommitConflict("b", "role", {})])
+
+    assert "for 2 entity(ies) [a, b]; commit aborted" in str(error)
+    assert [conflict.entity_id for conflict in error.conflicts] == ["a", "b"]
+
+
+def test_videoipath_version_is_parsed_to_major_and_minor() -> None:
+    assert parse_videoipath_version("2025.4.9") == (2025, 4)
+    assert parse_videoipath_version("2024.1") == (2024, 1)
+    assert parse_videoipath_version("2025") is None
+    assert parse_videoipath_version("dev.build") is None

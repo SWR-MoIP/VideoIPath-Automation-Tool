@@ -5,7 +5,7 @@ from typing import Any
 
 import requests
 
-from videoipath_automation_tool.utils.cross_app_errors import ApiHttpError
+from videoipath_automation_tool.connector.errors import ApiHttpError
 
 
 class VideoIPathBaseConnectorTimeouts:
@@ -171,7 +171,8 @@ class VideoIPathBaseConnector(ABC):
                 )
         except KeyError:
             self._handle_request_exceptions(url, Exception(f"Unsupported HTTP method: {method}"))
-        except requests.RequestException as error:
+        except Exception as error:
+            # Any transport-level failure (including payload serialization) is reported as a request error.
             self._handle_request_exceptions(url, error)
 
         self._log_response(response)

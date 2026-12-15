@@ -1,18 +1,27 @@
+from videoipath_automation_tool.apps.preferences.uac.model.catalog import *
 from videoipath_automation_tool.apps.preferences.uac.model.common import *
 from videoipath_automation_tool.apps.preferences.uac.model.records import *
 from videoipath_automation_tool.apps.preferences.uac.model.users import *
 
 __all__ = [
+    "UacAction",
     "UacAdhocPermissions",
     "UacApiBaseModel",
     "UacApiDomain",
     "UacApiDomainWrite",
+    "UacApiEnumValue",
     "UacApiLdapServer",
     "UacApiPasswordPolicy",
     "UacApiPermissionTemplate",
     "UacApiPermissionTemplateWrite",
+    "UacApiResource",
+    "UacApiResourceType",
+    "UacApiResourceTypeProps",
+    "UacApiResourceTypeSecurity",
     "UacApiRole",
     "UacApiRoleWrite",
+    "UacApiSecurityCatalog",
+    "UacApiSecurityVerb",
     "UacApiUser",
     "UacApiUserMutation",
     "UacApiUserWrite",
@@ -20,10 +29,12 @@ __all__ = [
     "UacAuthState",
     "UacDescription",
     "UacDomainPermissions",
+    "UacKind",
     "UacLdapSelection",
     "UacPermissionAssignment",
     "UacPermissionRule",
     "UacRolePermissions",
+    "UacRoleType",
     "UacTemplatePermissions",
     "UacUserPermissions",
 ]

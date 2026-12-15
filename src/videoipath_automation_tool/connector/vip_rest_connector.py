@@ -1,9 +1,14 @@
 from typing import ClassVar, Literal
 
+from videoipath_automation_tool.connector.errors import ApiResponseError
 from videoipath_automation_tool.connector.models.request_rest_v2 import RequestV2Patch, RequestV2Post
-from videoipath_automation_tool.connector.models.response_rest_v2 import ResponseV2Get, ResponseV2Patch, ResponseV2Post
+from videoipath_automation_tool.connector.models.response_rest_v2 import (
+    ResponseHeaderV2,
+    ResponseV2Get,
+    ResponseV2Patch,
+    ResponseV2Post,
+)
 from videoipath_automation_tool.connector.vip_base_connector import VideoIPathBaseConnector
-from videoipath_automation_tool.utils.cross_app_errors import ApiResponseError, GeneralApiError
 
 
 class VideoIPathRestConnector(VideoIPathBaseConnector):
@@ -242,7 +247,7 @@ class VideoIPathRestConnector(VideoIPathBaseConnector):
         try:
             response = self.get(url, auth_check=False)
             return response and hasattr(response, "header") and response.header.code == "OK"
-        except (GeneralApiError, OSError, ValueError) as error:
+        except Exception as error:  # a connection probe reports failure instead of raising
             self._logger.error(f"Error while verifying connection to VideoIPath: {error}")
             return False
 
@@ -321,12 +326,5 @@ class VideoIPathRestConnector(VideoIPathBaseConnector):
             raise ValueError(error_message)
 
 
-def _response_error(path: str, header: object) -> ApiResponseError:
-    raw_messages = getattr(header, "msg", None)
-    messages = [str(message) for message in raw_messages] if isinstance(raw_messages, list) else []
-    return ApiResponseError(
-        path,
-        str(getattr(header, "code", "UNKNOWN")),
-        messages,
-        getattr(header, "errorDetails", None),
-    )
+def _response_error(path: str, header: ResponseHeaderV2) -> ApiResponseError:
+    return ApiResponseError(path, header.code, header.msg, header.errorDetails)

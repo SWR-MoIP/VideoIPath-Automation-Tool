@@ -16,6 +16,7 @@ from pydantic import Field
 from videoipath_automation_tool.apps.inspect.model.common import (
     InspectApiBaseModel,
     InspectApiPostRequestHeader,
+    InspectApiRestV2Header,
     InspectApiSimpleActionResult,
     InspectCodecFormat,
     InspectConfigPriority,
@@ -24,7 +25,6 @@ from videoipath_automation_tool.apps.inspect.model.common import (
     InspectVertexType,
 )
 from videoipath_automation_tool.apps.inspect.model.ngraph import InspectApiNGraphElementType
-from videoipath_automation_tool.utils.cross_app_models import ApiResponseBaseModel, ApiResponseDataBaseModel
 
 
 class InspectApiVirtualPortFromTemplate(InspectApiBaseModel):
@@ -80,16 +80,15 @@ class InspectApiUpdateVirtualInstancesValidation(InspectApiBaseModel):
     result: InspectApiSimpleActionResult
 
 
-class InspectApiUpdateVirtualInstancesResponseData(InspectApiBaseModel, ApiResponseDataBaseModel):
+class InspectApiUpdateVirtualInstancesResponseData(InspectApiBaseModel):
     addedDeviceLabels: dict[str, str] = Field(default_factory=dict)
     res: InspectApiSimpleActionResult
     validation: InspectApiUpdateVirtualInstancesValidation
 
 
-class InspectApiUpdateVirtualInstancesResponse(
-    InspectApiBaseModel, ApiResponseBaseModel[InspectApiUpdateVirtualInstancesResponseData]
-):
-    pass
+class InspectApiUpdateVirtualInstancesResponse(InspectApiBaseModel):
+    data: InspectApiUpdateVirtualInstancesResponseData
+    header: InspectApiRestV2Header
 
 
 class InspectApiVirtualTemplateVertex(InspectApiBaseModel):

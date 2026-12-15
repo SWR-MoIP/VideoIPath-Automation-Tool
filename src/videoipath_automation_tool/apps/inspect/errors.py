@@ -11,18 +11,45 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from videoipath_automation_tool.utils.cross_app_errors import ApiCommitError, GeneralApiError
+from videoipath_automation_tool.utils.cross_app_errors import CommitConflict, CommitConflictError
 
 if TYPE_CHECKING:
-    from videoipath_automation_tool.apps.inspect.model.update_topology import InspectApiUpdateTopologyResponse
+    from videoipath_automation_tool.apps.inspect.model.update_topology import (
+        InspectApiUpdateTopologyResponse,
+    )
 
 
-class InspectError(GeneralApiError):
+class InspectError(Exception):
     """Base class for all Inspect app errors."""
 
 
-class InspectCommitError(ApiCommitError, InspectError):
-    """A commit failed (validation gate or apply gate).
+class InspectEntityNotFoundError(InspectError):
+    """A device, vertex, or edge referenced by a read or write does not exist on the server."""
+
+    def __init__(self, entity_id: str, kind: str = "entity") -> None:
+        self.entity_id = entity_id
+        self.kind = kind
+        super().__init__(f"Inspect {kind} '{entity_id}' was not found on the server.")
+
+
+class InspectQueryTooLongError(InspectError):
+    """A scoped collector query URL exceeds the server/proxy URI length limit (HTTP 414).
+
+    The Inspect package trims its skeleton projections to stay within the limit; this is
+    raised only if a caller-built query is too long. Fall back to ``refresh(load="full")``.
+    """
+
+    def __init__(self, length: int, limit: int) -> None:
+        self.length = length
+        self.limit = limit
+        super().__init__(
+            f"Collector query URL is {length} characters, exceeding the {limit}-character limit. "
+            f"Use a shorter projection or 'app.inspect.refresh(load=\"full\")'."
+        )
+
+
+class InspectCommitError(InspectError):
+    """An ``updateTopology`` commit failed (validation gate or apply gate).
 
     HTTP/envelope success is not commit success: the server can return ``header.ok == true``
     while ``data.res.ok`` or ``data.validation.result.ok`` is ``false``. This carries the full
@@ -35,7 +62,11 @@ class InspectCommitError(ApiCommitError, InspectError):
         self.validation = response.data.validation
         messages = list(self.result.msg) + list(self.validation.result.msg)
         detail = "; ".join(m for m in messages if m) or "commit rejected by the server"
-        super().__init__(f"API commit failed: {detail}")
+        super().__init__(f"Inspect commit failed: {detail}")
+
+
+class InspectConflict(CommitConflict):
+    """One entity whose server state changed between staging and commit."""
 
 
 class InspectUnsupportedFieldError(InspectError, ValueError):
@@ -79,10 +110,25 @@ class InspectPendingEditsError(InspectError):
         )
 
 
+class InspectCommitConflictError(CommitConflictError, InspectError):
+    """A concurrent modification was detected before the commit was sent; nothing was written.
+
+    The commit is aborted as a whole (matching the server's all-or-nothing apply). Callers can
+    inspect ``conflicts``, then either ``transaction.rebase()`` onto fresh state and retry, or
+    re-commit with ``check_conflicts=False`` to force last-writer-wins.
+    """
+
+    conflicts: list[InspectConflict]
+
+
 __all__ = [
+    "InspectCommitConflictError",
     "InspectCommitError",
+    "InspectConflict",
+    "InspectEntityNotFoundError",
     "InspectError",
     "InspectPendingEditsError",
+    "InspectQueryTooLongError",
     "InspectSnapshotReplacedError",
     "InspectUnsupportedFieldError",
 ]

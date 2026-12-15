@@ -1,143 +1,118 @@
 from __future__ import annotations
 
-from copy import deepcopy
-from types import SimpleNamespace
-from typing import Any
+import pytest
 
-from videoipath_automation_tool.apps.preferences.uac.app import UacApp
+from videoipath_automation_tool.apps.preferences.uac import (
+    UacApp,
+    UacAuthMethod,
+    UacCommitConflictError,
+    UacCommitError,
+    UacEntityNotFoundError,
+    UacError,
+)
 from videoipath_automation_tool.apps.preferences.uac.errors import UacRequestError
-from videoipath_automation_tool.apps.preferences.uac.model import UacAuthMethod
+from videoipath_automation_tool.connector.errors import ApiResponseError
+
+from .conftest import FakeRest
+
+# --- Staging ---
 
 
-class TransactionRest:
-    def __init__(self, payloads: dict[str, dict[str, Any]]) -> None:
-        self.payloads = payloads
-        self.post_calls: list[tuple[str, Any]] = []
-        self.patch_calls: list[tuple[str, Any]] = []
-        self.fail_user: str | None = None
-        self.fail_patch = False
-        self.fail_get_section: str | None = None
-        self.get_calls: list[str] = []
-
-    def get(self, path: str, **_: Any) -> SimpleNamespace:
-        self.get_calls.append(path)
-        section = _section_for_path(path)
-        if section == self.fail_get_section:
-            raise UacRequestError(f"Synthetic GET failure for '{section}'")
-        return SimpleNamespace(data=deepcopy(self.payloads[section]), header=_header())
-
-    def post(self, path: str, body: Any, **_: Any) -> SimpleNamespace:
-        self.post_calls.append((path, body))
-        name = body.data["key"]
-        if name == self.fail_user:
-            raise UacRequestError(f"Synthetic failure for '{name}'")
-        if path.endswith("/addUser"):
-            self.payloads["users"]["status"]["userman"]["users"]["_items"].append(
-                {
-                    "_id": name,
-                    "_rev": "1-new-user",
-                    "_vid": name,
-                    "name": name,
-                    **body.data["value"],
-                }
-            )
-        elif path.endswith("/updateUser"):
-            record = self._user(name)
-            record.update(body.data["value"])
-            record["_rev"] = f"next-{record['_rev']}"
-        elif path.endswith("/deleteUser"):
-            users = self.payloads["users"]["status"]["userman"]["users"]["_items"]
-            users[:] = [record for record in users if record.get("name") != name]
-        return SimpleNamespace(data=None, header=_header())
-
-    def patch(self, path: str, body: Any, **_: Any) -> SimpleNamespace:
-        self.patch_calls.append((path, body))
-        if self.fail_patch:
-            raise UacRequestError("Synthetic PATCH failure")
-
-        actions = body.model_dump(mode="json", by_alias=True)["actions"]
-        items = []
-        for index, action in enumerate(actions):
-            entity_id = action.get("_id") or f"{_section_for_path(path)}-{index}"
-            items.append(
-                SimpleNamespace(
-                    actionRef={"idx": index},
-                    id=entity_id,
-                    rev=f"{index}-patched",
-                    msg="",
-                    res={"add": "added", "update": "updated", "remove": "removed"}[action["_action"]],
-                )
-            )
-        return SimpleNamespace(header=_header(), result=SimpleNamespace(items=items))
-
-    def _user(self, name: str) -> dict[str, Any]:
-        records = self.payloads["users"]["status"]["userman"]["users"]["_items"]
-        return next(record for record in records if record["name"] == name)
-
-
-def test_transaction_stages_without_network_write(uac_payloads: dict[str, dict[str, Any]]) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_staging_sends_no_write(app: UacApp, rest: FakeRest) -> None:
     transaction = app.transaction()
 
-    transaction.create_user("user-c", full_name="Test User C")
+    transaction.create_user("user-c", password="test-password")
     transaction.update_role("role-read", description="Updated role")
 
-    assert len(transaction) == 2
+    assert transaction.staged == [("user", "add", "user-c"), ("role", "update", "role-read")]
     assert rest.post_calls == []
     assert rest.patch_calls == []
-    transaction.discard()
 
 
-def test_create_only_user_transaction_does_not_fetch_user_baseline(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_local_user_requires_a_password(app: UacApp) -> None:
+    with pytest.raises(ValueError, match="password is required"):
+        app.transaction().create_user("user-c")
+    with pytest.raises(ValueError, match="password is required"):
+        app.transaction().create_user("user-c", auth_method=UacAuthMethod.LOCAL, password="")
 
+
+def test_sso_user_is_created_with_an_empty_password(app: UacApp, rest: FakeRest) -> None:
+    result = app.create_user("user-sso", auth_method=UacAuthMethod.SSO)
+
+    assert result.created_ids == ["user-sso"]
+    assert rest.post_calls[0][1]["value"]["password"] == ""
+
+
+def test_invalid_setter_edits_are_rejected_when_staged(app: UacApp, rest: FakeRest) -> None:
+    user = app.get_user("user-a")
+    assert user is not None
+    user.auth_method = "kerberos"  # type: ignore[assignment]
+
+    with pytest.raises(ValueError, match="authMethod"):
+        app.transaction().update(user)
+    assert rest.post_calls == []
+
+
+def test_create_only_transaction_reads_nothing_before_writing(app: UacApp, rest: FakeRest) -> None:
     with app.transaction() as transaction:
-        transaction.create_user("user-c")
+        transaction.create_user("user-c", password="test-password")
+        transaction.create_role("Synthetic Role")
         result = transaction.commit()
 
-    assert result.ok is True
-    assert rest.get_calls == ["/rest/v2/data/status/userman/users/* where _id='user-c' /**"]
+    assert result.created_ids == ["user-c", "roles-new-0"]
+    assert rest.get_calls == []  # nothing was loaded, so nothing needs a refresh either
+    assert "user-c" in [user.name for user in app.users]
 
 
-def test_transaction_updates_pending_domain_object_edits(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_create_refreshes_only_the_new_entity_of_a_loaded_section(app: UacApp, rest: FakeRest) -> None:
+    assert app.roles
+    rest.get_calls.clear()
+
+    result = app.create_role("Synthetic Role")
+
+    assert rest.get_calls == ["/rest/v2/data/config/security/users/roles/* where _id='roles-new-0' /**"]
+    assert [role.id for role in app.roles] == ["role-read", *result.created_ids]
+
+
+# --- Setter edits ---
+
+
+def test_update_flushes_setter_edits_of_several_objects(app: UacApp, rest: FakeRest) -> None:
     user = app.get_user("user-a")
     role = app.get_role("role-read")
     assert user is not None and role is not None
-
     user.active = False
     role.description = "Updated role"
+
     with app.transaction() as transaction:
         transaction.update([user, role])
         result = transaction.commit()
 
-    assert result.ok is True
-    assert transaction.staged == [("user", "update", "user-a"), ("role", "update", "role-read")]
-    assert rest.post_calls[0][1].data["value"] == {"active": False}
-    assert rest.patch_calls[0][1].actions[0].desc == {
-        "label": "Read Access",
-        "desc": "Updated role",
-    }
-    assert [path for path in rest.get_calls if " where " in path] == [
-        "/rest/v2/data/status/userman/users/* where _id='user-a' /**",
-        "/rest/v2/data/config/security/users/roles/* where _id='role-read' /**",
-        "/rest/v2/data/status/userman/users/* where _id='user-a' /**",
-        "/rest/v2/data/config/security/users/roles/* where _id='role-read' /**",
+    assert [(op.kind, op.entity_id, op.changed) for op in result.operations] == [
+        ("user", "user-a", True),
+        ("role", "role-read", True),
     ]
+    assert rest.post_calls[0][1]["value"] == {"active": False}
+    assert rest.patch_calls[0][1].actions[0].desc == {"label": "Read Access", "desc": "Updated role"}
+    assert transaction.staged == []
+    assert user.active is False and role.description == "Updated role"
+    assert app._get_snapshot().pending_keys == []
 
 
-def test_transaction_merges_repeated_updates_for_same_object(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_skeleton_user_is_compared_with_its_full_record(app: UacApp, rest: FakeRest) -> None:
+    rest.user("user-a")["appPrefs"] = {"theme": "dark"}
+    rest.user("user-a")["ldapServers"] = {"all": False, "servers": ["ldap-a"]}
+    user = app.get_user("user-a")  # skeleton: no ldapServers / appPrefs
+    assert user is not None
+
+    user.full_name = "Updated User A"
+    result = app.update(user)
+
+    assert result.ok
+    assert user.ldap_servers.servers == ["ldap-a"]
+
+
+def test_repeated_updates_of_one_object_are_merged(app: UacApp, rest: FakeRest) -> None:
     user = app.get_user("user-a")
     assert user is not None
 
@@ -145,137 +120,231 @@ def test_transaction_merges_repeated_updates_for_same_object(
         transaction.update_user(user, active=False)
         user.description = "Updated later"
         transaction.update(user)
-        result = transaction.commit()
+        transaction.commit()
 
-    assert result.ok is True
-    assert rest.post_calls[0][1].data["value"] == {
-        "active": False,
-        "description": "Updated later",
-    }
+    assert rest.post_calls[0][1]["value"] == {"active": False, "description": "Updated later"}
 
 
-def test_transaction_updates_pending_domain_and_template_edits(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
-    domain = app.get_domain("grp:domain-a")
-    template = app.get_permission_template("template-read")
-    assert domain is not None and template is not None
-
-    domain.name = "Renamed domain"
-    template.description = "Updated template"
-    with app.transaction() as transaction:
-        transaction.update([domain, template])
-        result = transaction.commit()
-
-    assert result.ok is True
-    assert len(rest.patch_calls) == 2
-    domain_action = rest.patch_calls[0][1].actions[0]
-    template_action = rest.patch_calls[1][1].actions[0]
-    assert domain_action.desc == {
-        "label": "Renamed domain",
-        "desc": domain.record.description.description,
-    }
-    assert template_action.desc == {
-        "label": template.record.description.label,
-        "desc": "Updated template",
-    }
-    assert [path for path in rest.get_calls if " where " in path] == [
-        "/rest/v2/data/config/domainman/domains/* where _id='grp%3Adomain-a' /**",
-        "/rest/v2/data/config/security/users/permissionTemplates/* where _id='template-read' /**",
-        "/rest/v2/data/config/domainman/domains/* where _id='grp%3Adomain-a' /**",
-        "/rest/v2/data/config/security/users/permissionTemplates/* where _id='template-read' /**",
-    ]
+# --- Conflicts: checked before anything is written ---
 
 
-def test_rebase_preserves_pending_user_intents_after_conflict(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_change_made_before_staging_is_not_a_conflict(app: UacApp, rest: FakeRest) -> None:
+    user = app.get_user("user-a")  # skeleton view
+    assert user is not None
+    user.active = False
+    rest.bump(rest.user("user-a"), email="changed@example.invalid")
+
+    assert app.update(user).ok  # staging read the full, current record as the baseline
+    assert rest.user("user-a")["email"] == "changed@example.invalid"
+
+
+def test_conflict_aborts_the_whole_commit(app: UacApp, rest: FakeRest) -> None:
+    transaction = app.transaction()
+    transaction.update_user("user-a", full_name="Updated User A")
+    transaction.update_role("role-read", description="Updated role")
+    transaction.create_user("user-c", password="test-password")
+    rest.bump(rest.user("user-a"), email="changed@example.invalid")
+
+    with pytest.raises(UacCommitConflictError) as error:
+        transaction.commit()
+
+    assert isinstance(error.value, UacError)
+    conflict = error.value.conflicts[0]
+    assert (conflict.entity_id, conflict.kind) == ("user-a", "user")
+    assert conflict.field_diffs == {"email": ("user-a@example.invalid", "changed@example.invalid")}
+    assert rest.post_calls == [] and rest.patch_calls == []
+    assert len(transaction) == 3
+
+
+def test_rebase_moves_staged_changes_onto_the_current_state(app: UacApp, rest: FakeRest) -> None:
+    transaction = app.transaction()
+    transaction.update_user("user-a", full_name="Updated User A")
+    rest.bump(rest.user("user-a"), email="changed@example.invalid")
+    with pytest.raises(UacCommitConflictError):
+        transaction.commit()
+
+    result = transaction.rebase().commit()
+
+    assert result.ok
+    assert rest.user("user-a")["email"] == "changed@example.invalid"
+    assert rest.user("user-a")["fullName"] == "Updated User A"
+
+
+def test_commit_without_conflict_check_overwrites_staged_fields_only(app: UacApp, rest: FakeRest) -> None:
+    transaction = app.transaction().update_user("user-a", full_name="Updated User A")
+    rest.bump(rest.user("user-a"), email="changed@example.invalid")
+    current_revision = rest.user("user-a")["_rev"]
+
+    transaction.commit(check_conflicts=False)
+
+    assert rest.post_calls[0][1]["rev"] == current_revision
+    assert rest.post_calls[0][1]["value"] == {"fullName": "Updated User A"}
+    assert rest.user("user-a")["email"] == "changed@example.invalid"
+
+
+def test_deleted_entity_is_reported_as_a_conflict(app: UacApp, rest: FakeRest, uac_payloads: dict) -> None:
+    transaction = app.transaction().delete_role("role-read")
+    uac_payloads["roles"]["config"]["security"]["users"]["roles"]["_items"].clear()
+
+    with pytest.raises(UacCommitConflictError) as error:
+        transaction.commit()
+
+    assert error.value.conflicts[0].field_diffs == {"__exists__": (True, False)}
+
+
+def test_failed_setter_commit_keeps_the_edit_and_a_retry_succeeds(app: UacApp, rest: FakeRest) -> None:
+    app.get_users(detail=True)
     user = app.get_user("user-a")
     assert user is not None
-
     user.active = False
-    transaction = app.transaction()
-    transaction.update(user)
-    current = uac_payloads["users"]["status"]["userman"]["users"]["_items"][0]
-    current["email"] = "changed@example.invalid"
+    rest.bump(rest.user("user-a"), email="changed@example.invalid")
 
-    conflict_result = transaction.commit()
-    assert conflict_result.failed
-    transaction.rebase()
+    with pytest.raises(UacCommitConflictError):
+        app.update(user)
+
+    assert user.active is False
+    assert user.email == "changed@example.invalid"  # the conflict check refreshed the view
+    assert app.update(user).ok
+    assert rest.user("user-a")["active"] is False
+
+
+def test_context_manager_discards_on_error_but_keeps_setter_edits(app: UacApp, rest: FakeRest) -> None:
+    app.get_users(detail=True)
+    user = app.get_user("user-a")
+    assert user is not None
+    user.active = False
+    rest.bump(rest.user("user-a"), email="changed@example.invalid")
+
+    with pytest.raises(UacCommitConflictError), app.transaction() as transaction:
+        transaction.update(user)
+        transaction.commit()
+
+    with pytest.raises(RuntimeError, match="discarded"):
+        transaction.commit()
+    assert user.active is False
+
+
+# --- Partial results: writes are not atomic ---
+
+
+def test_partial_failure_raises_with_every_outcome_and_keeps_failed_operations(app: UacApp, rest: FakeRest) -> None:
+    rest.fail_user["user-d"] = UacRequestError("Synthetic write failure")
+    transaction = app.transaction()
+    for name in ("user-c", "user-d", "user-e"):
+        transaction.create_user(name, password="test-password")
+
+    with pytest.raises(UacCommitError) as error:
+        transaction.commit()
+
+    failure = error.value
+    assert failure.partial is True
+    assert [op.entity_id for op in failure.applied] == ["user-c", "user-e"]
+    assert [(op.entity_id, op.message) for op in failure.failed] == [("user-d", "Synthetic write failure")]
+    assert "2 of 3 operation(s) applied, 1 failed" in str(failure)
+    assert "add user 'user-d': Synthetic write failure" in str(failure)
+    assert isinstance(failure.__cause__, UacRequestError)
+    assert transaction.staged == [("user", "add", "user-d")]
+
+    del rest.fail_user["user-d"]
     result = transaction.commit()
 
-    assert result.ok is True
-    assert rest.post_calls[0][1].data["value"] == {"active": False}
+    assert result.created_ids == ["user-d"]
+    assert [data["key"] for _, data in rest.post_calls] == ["user-c", "user-d", "user-e", "user-d"]
 
 
-def test_failed_context_transaction_keeps_setter_edit_for_retry(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_failure_of_every_operation_is_not_partial(app: UacApp, rest: FakeRest) -> None:
+    rest.fail_patch = ApiResponseError("/roles", "SERVER_ERROR", ["Synthetic PATCH failure"])
+    transaction = app.transaction()
+    transaction.update_role("role-read", description="Updated role")
+    transaction.create_role("Synthetic Role")
+
+    with pytest.raises(UacCommitError, match="UAC commit failed: 0 of 2") as error:
+        transaction.commit()
+
+    assert error.value.partial is False
+    assert [op.message for op in error.value.failed] == ["Synthetic PATCH failure"] * 2
+
+
+def test_failed_collection_does_not_undo_applied_users(app: UacApp, rest: FakeRest) -> None:
+    rest.fail_patch = ApiResponseError("/roles", "SERVER_ERROR", ["Synthetic PATCH failure"])
+    transaction = app.transaction()
+    transaction.update_user("user-a", full_name="Updated User A")
+    transaction.update_role("role-read", description="Updated role")
+
+    with pytest.raises(UacCommitError) as error:
+        transaction.commit()
+
+    assert error.value.partial is True
+    assert error.value.result.applied_ids == ["user-a"]
+    assert error.value.result.failed_ids == ["role-read"]
+    assert transaction.staged == [("role", "update", "role-read")]
+
+
+def test_failed_setter_edit_stays_on_the_object(app: UacApp, rest: FakeRest) -> None:
     user = app.get_user("user-a")
     assert user is not None
-
     user.active = False
-    with app.transaction() as transaction:
-        transaction.update(user)
-        uac_payloads["users"]["status"]["userman"]["users"]["_items"][0]["email"] = "changed@example.invalid"
-        result = transaction.commit()
+    rest.fail_user["user-a"] = UacRequestError("Synthetic write failure")
 
-    assert result.failed
+    with pytest.raises(UacCommitError):
+        app.update(user)
+
     assert user.active is False
-    retry = app.transaction()
-    retry.update(user)
-    retry_result = retry.commit(check_conflicts=False)
-    assert retry_result.ok is True
+    del rest.fail_user["user-a"]
+    assert app.update(user).ok
+    assert app._get_snapshot().pending_keys == []
 
 
-def test_create_sso_user_includes_empty_password(uac_payloads: dict[str, dict[str, Any]]) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_server_revision_rejection_is_a_per_operation_conflict(app: UacApp, rest: FakeRest) -> None:
+    transaction = app.transaction().update_user("user-a", full_name="Updated User A")
+    transaction.create_user("user-c", password="test-password")
 
-    with app.transaction() as transaction:
-        transaction.create_user("user-sso", auth_method=UacAuthMethod.SSO)
-        result = transaction.commit()
+    def concurrent_edit_before_first_write() -> None:
+        if len(rest.post_calls) == 1:
+            rest.bump(rest.user("user-a"))
 
-    assert result.ok is True
-    assert rest.post_calls[0][1].data["value"]["password"] == ""
+    rest.before_write = concurrent_edit_before_first_write
+
+    with pytest.raises(UacCommitError) as error:
+        transaction.commit()
+
+    assert isinstance(error.value.failed[0].error, UacCommitConflictError)
+    assert error.value.result.applied_ids == ["user-c"]
 
 
-def test_user_transaction_continues_after_failure(
-    uac_payloads: dict[str, dict[str, Any]],
+def test_entity_deleted_during_commit_without_check_fails_that_operation(
+    app: UacApp, rest: FakeRest, uac_payloads: dict
 ) -> None:
-    rest = TransactionRest(uac_payloads)
-    rest.fail_user = "user-c"
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+    transaction = app.transaction().update_role("role-read", description="Updated role")
+    uac_payloads["roles"]["config"]["security"]["users"]["roles"]["_items"].clear()
 
-    with app.transaction() as transaction:
-        transaction.create_user("user-c")
-        transaction.create_user("user-d")
-        result = transaction.commit()
+    with pytest.raises(UacCommitError) as error:
+        transaction.commit(check_conflicts=False)
 
-    assert result.ok is False
-    assert [failure.entity_id for failure in result.failed] == ["user-c"]
-    assert [applied.entity_id for applied in result.applied] == ["user-d"]
-    assert [call[1].data["key"] for call in rest.post_calls] == ["user-c", "user-d"]
+    assert isinstance(error.value.failed[0].error, UacEntityNotFoundError)
+    assert rest.patch_calls == []
 
 
-def test_collection_operations_are_sent_in_one_strict_patch(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+# --- PATCH results ---
 
+
+def test_unchanged_update_is_applied_not_failed(app: UacApp, rest: FakeRest) -> None:
+    role = app.get_role("role-read")
+    assert role is not None
+
+    result = app.update_role(role, description=role.description)
+
+    assert result.ok
+    assert result.unchanged == result.operations
+    assert result.operations[0].changed is False
+
+
+def test_collection_operations_go_in_one_strict_patch(app: UacApp, rest: FakeRest) -> None:
     with app.transaction() as transaction:
         transaction.update_role("role-read", description="Updated role")
         transaction.create_role("Synthetic Role")
-        result = transaction.commit()
+        transaction.commit()
 
-    assert result.ok is True
     assert len(rest.patch_calls) == 1
     path, request = rest.patch_calls[0]
     assert path.endswith("/config/security/users/roles")
@@ -283,77 +352,70 @@ def test_collection_operations_are_sent_in_one_strict_patch(
     assert [action.action for action in request.actions] == ["update", "add"]
 
 
-def test_collection_patch_failure_reports_every_action(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    rest.fail_patch = True
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_item_level_patch_failure_fails_only_that_operation(app: UacApp, rest: FakeRest) -> None:
+    rest.patch_res[1] = ("failed", "Synthetic item failure")
+    transaction = app.transaction()
+    transaction.update_role("role-read", description="Updated role")
+    transaction.create_role("Synthetic Role")
+
+    with pytest.raises(UacCommitError) as error:
+        transaction.commit()
+
+    assert error.value.result.applied_ids == ["role-read"]
+    assert [op.message for op in error.value.failed] == ["Synthetic item failure"]
+
+
+def test_writes_run_users_then_templates_then_roles(app: UacApp, rest: FakeRest) -> None:
+    writes: list[tuple[int, int]] = []  # (user actions, PATCHes) sent so far, at each write
+    rest.before_write = lambda: writes.append((len(rest.post_calls), len(rest.patch_calls)))
 
     with app.transaction() as transaction:
-        transaction.update_role("role-read", description="Updated role")
+        transaction.delete_role("role-read")
+        transaction.delete_permission_template("template-read")
+        transaction.delete_user("user-b")
+        transaction.commit()
+
+    assert writes == [(1, 0), (1, 1), (1, 2)]
+    assert [path.rsplit("/", 1)[-1] for path, _ in rest.patch_calls] == ["permissionTemplates", "roles"]
+
+
+# --- After the commit ---
+
+
+def test_commit_refreshes_and_removes_affected_objects(app: UacApp, rest: FakeRest) -> None:
+    user = app.get_user("user-a")
+    assert user is not None
+
+    with app.transaction() as transaction:
+        transaction.update_user(user, full_name="Updated User A")
+        transaction.delete_user("user-b")
         transaction.create_role("Synthetic Role")
-        result = transaction.commit()
+        transaction.commit()
 
-    assert len(result.failed) == 2
-    assert all("Synthetic PATCH failure" == failure.message for failure in result.failed)
-
-
-def test_conflicted_operation_is_skipped_while_other_user_applies(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
-    user_a = app.get_user("user-a")
-    assert user_a is not None
-
-    transaction = app.transaction()
-    transaction.update_user(user_a, full_name="Updated User A")
-    transaction.create_user("user-c")
-    uac_payloads["users"]["status"]["userman"]["users"]["_items"][0]["email"] = "changed@example.invalid"
-
-    result = transaction.commit()
-
-    assert [failure.action for failure in result.failed] == ["update"]
-    assert [applied.action for applied in result.applied] == ["add"]
-    assert [call[1].data["key"] for call in rest.post_calls] == ["user-c"]
+    assert user.revision == rest.user("user-a")["_rev"]
+    assert app.get_user("user-b") is None
+    created = app.get_role("roles-new-0")
+    assert created is not None and created.name == "Synthetic Role"
 
 
-def test_failed_user_preflight_does_not_prevent_patch_group(
-    uac_payloads: dict[str, dict[str, Any]],
-) -> None:
-    rest = TransactionRest(uac_payloads)
-    app = UacApp(SimpleNamespace(rest=rest))  # type: ignore[arg-type]
+def test_refresh_failure_after_writing_does_not_fail_the_commit(app: UacApp, rest: FakeRest) -> None:
+    app.get_user("user-a")
+    rest.before_write = lambda: setattr(rest, "fail_get", "/userman/users/")
 
-    transaction = app.transaction()
-    transaction.update_user("user-a", full_name="Updated User A")
-    transaction.create_role("Synthetic Role")
-    rest.fail_get_section = "users"
+    result = app.update_user("user-a", full_name="Updated User A")
 
-    result = transaction.commit()
-
-    assert [failure.kind for failure in result.failed] == ["user"]
-    assert [applied.kind for applied in result.applied] == ["role"]
-    assert len(rest.patch_calls) == 1
+    assert result.ok
+    assert len(result.refresh_errors) == 1
 
 
-def _section_for_path(path: str) -> str:
-    if "/userman/users/" in path or "/userman/" in path and path.endswith(("addUser", "updateUser", "deleteUser")):
-        return "users"
-    if "/domains" in path:
-        return "domains"
-    if "/roles" in path:
-        return "roles"
-    if "/permissionTemplates" in path:
-        return "permissionTemplates"
-    raise AssertionError(f"Unexpected path: {path}")
+def test_committed_transaction_cannot_be_reused(app: UacApp) -> None:
+    transaction = app.transaction().update_role("role-read", description="Updated role")
+    transaction.commit()
+
+    with pytest.raises(RuntimeError, match="already committed"):
+        transaction.commit()
 
 
-def _header() -> SimpleNamespace:
-    return SimpleNamespace(
-        ok=True,
-        code="OK",
-        caption="Operation Successful",
-        msg=[],
-        errorDetails=[],
-    )
+def test_empty_commit_is_rejected(app: UacApp) -> None:
+    with pytest.raises(ValueError, match="Nothing staged"):
+        app.transaction().commit()

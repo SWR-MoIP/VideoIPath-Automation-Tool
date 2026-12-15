@@ -6,53 +6,8 @@ from typing import Any
 
 from typing_extensions import deprecated
 
-from videoipath_automation_tool.utils.cross_app_errors import ApiMalformedResponseError, ApiQueryTooLongError
 from videoipath_automation_tool.validators.device_id import validate_device_id
 from videoipath_automation_tool.validators.virtual_device_id import validate_virtual_device_id
-
-# Characters that are meaningful in the projection grammar and must survive encoding.
-# Everything else (spaces, double quotes, ...) is percent-encoded.
-_SAFE = "/*,'=()"
-
-# Conservative URI length ceiling (path only).
-# The full UI projection from some calls (thousands of chars) triggers HTTP 414 behind the proxy.
-MAX_QUERY_LENGTH = 4000
-
-# Base path for all rest api calls
-_REST_API_PATH = "/rest/v2"
-
-
-def format_repr(obj: object, /, **fields: Any) -> str:
-    """Return a concise ``ClassName(k=v, ...)`` representation.
-
-    Callable values are evaluated defensively and skipped if evaluation fails.
-    ``None`` values are omitted to keep developer-facing representations useful.
-    """
-    parts: list[str] = []
-    for key, value in fields.items():
-        if callable(value):
-            try:
-                value = value()
-            except Exception:
-                # Representations must not fail because an optional property is unavailable.
-                continue
-        if value is not None:
-            parts.append(f"{key}={value!r}")
-    return f"{type(obj).__name__}({', '.join(parts)})"
-
-
-def field_diffs(
-    baseline: dict[str, Any],
-    current: dict[str, Any],
-) -> dict[str, tuple[object, object]]:
-    """Return top-level field differences in the same shape used by commit conflicts."""
-    diffs: dict[str, tuple[object, object]] = {}
-    for key in set(baseline) | set(current):
-        before = baseline.get(key)
-        after = current.get(key)
-        if before != after:
-            diffs[key] = (before, after)
-    return diffs
 
 
 # --- Fallback Logger ---
@@ -72,61 +27,58 @@ def extract_natural_sort_key(s: str):
     return [int(text) if text.isdigit() else text.lower() for text in re.split(r"(\d+)", s)]
 
 
-def extract_items_from_rsp(data: dict[str, Any], *path: str) -> list[dict[str, Any]]:
-    """Walk ``data`` down ``path`` and return the ``_items`` list (empty if any node is absent)."""
-    node: Any = data
-    for key in path:
-        if not isinstance(node, dict):
-            return []
-        node = node.get(key)
-        if node is None:
-            return []
-    if isinstance(node, dict):
-        items = node.get("_items", [])
-        return items if isinstance(items, list) else []
-    return []
+# --- Helpers shared by several apps (Inspect, Preferences/UAC) ---
 
+# Conservative URI length ceiling (path only). Longer request paths (e.g. a full UI projection)
+# are rejected with HTTP 414 behind the proxy, so callers must stay below it.
+MAX_QUERY_LENGTH = 4000
 
-def extract_required_items_from_rsp(data: dict[str, Any], *path: str) -> list[dict[str, Any]]:
-    """Return a required ``_items`` collection or raise for malformed response data."""
-    node: Any = data
-    traversed: list[str] = []
-    for key in path:
-        traversed.append(key)
-        if not isinstance(node, dict) or key not in node or node[key] is None:
-            raise ApiMalformedResponseError(tuple(traversed), "an object")
-        node = node[key]
-    if not isinstance(node, dict) or not isinstance(node.get("_items"), list):
-        raise ApiMalformedResponseError((*path, "_items"), "a list")
-    return node["_items"]
+# Characters that are meaningful in the REST v2 projection/query grammar and must survive encoding.
+# Everything else (spaces, double quotes, ...) is percent-encoded.
+_QUERY_SAFE_CHARACTERS = "/*,'=()"
 
 
 def encode_req_path(path: str) -> str:
-    """Percent-encode a collector query path, preserving projection-grammar characters and validate length."""
-    encoded = urllib.parse.quote(path, safe=_SAFE)
-    if len(encoded) > MAX_QUERY_LENGTH:
-        raise ApiQueryTooLongError(len(encoded), MAX_QUERY_LENGTH)
-    return encoded
+    """Percent-encode a REST v2 request path, preserving projection/query grammar characters."""
+    return urllib.parse.quote(path, safe=_QUERY_SAFE_CHARACTERS)
 
 
-def build_req_path_data(path: str) -> str:
-    return encode_req_path(_REST_API_PATH + "/data" + path)
+def parse_videoipath_version(version: str) -> tuple[int, int] | None:
+    """``(major, minor)`` of a VideoIPath version such as ``2025.4.9``; ``None`` if it cannot be parsed."""
+    parts = version.split(".")
+    if len(parts) < 2:
+        return None
+    try:
+        return int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
 
 
-def build_req_path_actions(path: str) -> str:
-    return encode_req_path(_REST_API_PATH + "/actions" + path)
+def field_diffs(baseline: dict[str, Any], current: dict[str, Any]) -> dict[str, tuple[object, object]]:
+    """Top-level fields whose value differs, as ``field -> (baseline_value, current_value)``."""
+    diffs: dict[str, tuple[object, object]] = {}
+    for key in set(baseline) | set(current):
+        before = baseline.get(key)
+        after = current.get(key)
+        if before != after:
+            diffs[key] = (before, after)
+    return diffs
 
 
-def extract_header_dict_from_rsp(response: Any) -> dict[str, Any]:
-    header = getattr(response, "header", None)
-    if header is None:
-        return {}
-    return header.model_dump(mode="json") if hasattr(header, "model_dump") else dict(header)
-
-
-def build_post_envelope(response: Any) -> dict[str, Any]:
-    """Reassemble a ``{data, header}`` dict from a ResponseV2Post for DTO validation."""
-    return {"data": response.data, "header": extract_header_dict_from_rsp(response)}
+def format_repr(obj: object, /, **fields: Any) -> str:
+    """Concise ``ClassName(k=v, ...)`` repr. Callable values are evaluated defensively
+    (skipped on error); None values are omitted. Never raises."""
+    parts: list[str] = []
+    for key, value in fields.items():
+        if callable(value):
+            try:
+                value = value()
+            except Exception:
+                continue
+        if value is None:
+            continue
+        parts.append(f"{key}={value!r}")
+    return f"{type(obj).__name__}({', '.join(parts)})"
 
 
 # --- Deprecated Functions for Device ID Validation ---

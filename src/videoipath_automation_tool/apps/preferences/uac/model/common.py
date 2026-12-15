@@ -14,6 +14,11 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 _STAGED_MISSING = object()
 
+# Editable UAC entity kinds: the "User and Access Control" settings of VideoIPath 2025 and later.
+# "resource" is the domain membership of one resource (device, profile, ...).
+UacKind = Literal["user", "role", "permission_template", "domain", "resource"]
+UacAction = Literal["add", "update", "remove"]
+
 
 class UacApiBaseModel(ApiBaseModel):
     """Base for UAC wire models."""
@@ -26,7 +31,7 @@ class UacEditableModel(InternalModel, ABC):
 
     @property
     @abstractmethod
-    def _edit_kind(self) -> Literal["user", "domain", "role", "permission_template"]:
+    def _edit_kind(self) -> UacKind:
         """Snapshot staging namespace for this entity."""
 
     def _stage(self, field: str, value: Any) -> None:
@@ -42,10 +47,11 @@ class UacEditableModel(InternalModel, ABC):
         *,
         adapt: Callable[[Any], _T] | None = None,
     ) -> _T:
+        # ``adapt`` copies mutable values, staged or read: changing a returned object in place must not
+        # change the snapshot's record (it is the conflict baseline) or the staged edit.
         staged = self._staged(field)
-        if staged is not _STAGED_MISSING:
-            return adapt(staged) if adapt is not None else staged
-        return fallback()
+        value = staged if staged is not _STAGED_MISSING else fallback()
+        return adapt(value) if adapt is not None else value
 
 
 class UacDescription(UacApiBaseModel):
@@ -65,6 +71,12 @@ class UacDomainPermissions(UacApiBaseModel):
 
 
 class UacPermissionRule(UacApiBaseModel):
+    """Verbs a role grants on one resource type (``uac.resource_types`` lists the valid ones).
+
+    VideoIPath 2026 adds ``inheritMode`` (``"any"`` when not sent); earlier versions drop it. It is
+    kept as an extra field and sent back unchanged.
+    """
+
     verbs: list[str] = Field(default_factory=list)
     inherited: list[str] = Field(default_factory=list)
 
@@ -98,10 +110,12 @@ UacUserPermissions = UacAdhocPermissions | UacTemplatePermissions
 
 
 __all__ = [
+    "UacAction",
     "UacAdhocPermissions",
     "UacApiBaseModel",
     "UacDescription",
     "UacDomainPermissions",
+    "UacKind",
     "UacPermissionAssignment",
     "UacPermissionRule",
     "UacRolePermissions",
