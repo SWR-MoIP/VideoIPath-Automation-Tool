@@ -228,7 +228,7 @@ class UacAPI:
 _USERS = "/rest/v2/data/status/userman/users"
 _USERS_KEYS = ("status", "userman", "users")
 # Skeleton: every scalar user field plus small structured fields; skips appPrefs / permissionsInfo detail.
-_USERS_SKELETON = f"{_USERS}/*/*/.../authState/**/.../ldapServers/**/.../.../permissions/**"
+_USERS_SKELETON = f"{_USERS}/*/*/.../authState/**/.../.../ldapServers/**/.../.../permissions/**"
 _ROLES = "/rest/v2/data/config/security/users/roles"
 _ROLES_KEYS = ("config", "security", "users", "roles")
 _TEMPLATES = "/rest/v2/data/config/security/users/permissionTemplates"
