@@ -37,10 +37,11 @@ def test_local_user_requires_a_password(app: UacApp) -> None:
 
 
 def test_sso_user_is_created_with_an_empty_password(app: UacApp, rest: FakeRest) -> None:
-    result = app.create_user("user-sso", auth_method=UacAuthMethod.SSO)
+    result = app.create_user("user-sso", auth_method=UacAuthMethod.SSO, admin=True)
 
     assert result.created_ids == ["user-sso"]
     assert rest.post_calls[0][1]["value"]["password"] == ""
+    assert rest.post_calls[0][1]["value"]["isAdmin"] is True
 
 
 def test_invalid_setter_edits_are_rejected_when_staged(app: UacApp, rest: FakeRest) -> None:
@@ -110,6 +111,19 @@ def test_skeleton_user_is_compared_with_its_full_record(app: UacApp, rest: FakeR
 
     assert result.ok
     assert user.ldap_servers.servers == ["ldap-a"]
+
+
+def test_skeleton_user_round_trips_complete_ldap_selection(app: UacApp, rest: FakeRest) -> None:
+    rest.user("user-a")["ldapServers"] = {"all": False, "servers": ["ldap-a"]}
+    user = app.get_user("user-a")
+    assert user is not None
+    selection = user.ldap_servers
+    selection.servers.append("ldap-b")
+    user.ldap_servers = selection
+
+    app.update(user)
+
+    assert rest.post_calls[0][1]["value"] == {"ldapServers": {"all": False, "servers": ["ldap-a", "ldap-b"]}}
 
 
 def test_repeated_updates_of_one_object_are_merged(app: UacApp, rest: FakeRest) -> None:

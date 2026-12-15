@@ -19,6 +19,7 @@ from videoipath_automation_tool.apps.preferences.uac.model import (
     UacAdhocPermissions,
     UacApiUserWrite,
     UacAuthMethod,
+    UacLdapSelection,
     UacTemplatePermissions,
 )
 from videoipath_automation_tool.connector.errors import ApiHttpError, ApiResponseError
@@ -36,12 +37,15 @@ def api(rest: FakeRest) -> UacAPI:
 
 
 def test_reads_users_as_skeleton_projection(api: UacAPI, rest: FakeRest) -> None:
+    rest.user("user-a")["ldapServers"] = {"all": False, "servers": ["ldap-a"]}
+
     users = api.get_users()
 
     assert [user.name for user in users] == ["user-a", "user-b"]
     assert users[0].auth_method is UacAuthMethod.LOCAL
+    assert users[0].ldap_servers.model_dump() == {"all": False, "servers": ["ldap-a"]}
     assert isinstance(users[1].permissions, UacTemplatePermissions)
-    assert "/.../" in rest.get_calls[0]
+    assert "/.../" in rest.get_calls[0] and "/ldapServers/**" in rest.get_calls[0]
     assert users[0].app_preferences == {}  # not part of the skeleton
 
 
@@ -194,6 +198,29 @@ def test_update_user_sends_complete_permissions(
     api.update_user("user-a", rest.user("user-a")["_rev"], UacApiUserWrite(permissions=permissions))
 
     assert rest.post_calls[0][1]["value"] == {"permissions": expected}
+
+
+@pytest.mark.parametrize(
+    ("selection", "expected"),
+    [
+        (UacLdapSelection(), {"all": True, "servers": []}),
+        (UacLdapSelection(servers=["ldap-a"]), {"all": True, "servers": ["ldap-a"]}),
+        (UacLdapSelection(all=False, servers=["ldap-a"]), {"all": False, "servers": ["ldap-a"]}),
+    ],
+)
+def test_update_user_sends_complete_ldap_selection(
+    api: UacAPI,
+    rest: FakeRest,
+    selection: UacLdapSelection,
+    expected: dict[str, Any],
+) -> None:
+    api.update_user(
+        "user-a",
+        rest.user("user-a")["_rev"],
+        UacApiUserWrite(ldapServers=selection),
+    )
+
+    assert rest.post_calls[0][1]["value"] == {"ldapServers": expected}
 
 
 def test_server_revision_error_becomes_a_conflict(api: UacAPI, rest: FakeRest) -> None:

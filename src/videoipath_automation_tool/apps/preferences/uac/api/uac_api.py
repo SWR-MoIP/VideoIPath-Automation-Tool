@@ -192,6 +192,8 @@ class UacAPI:
             exclude_none=True,
             exclude_unset=action == "updateUser",
         )
+        if request.value.ldap_servers is not None:
+            data["value"]["ldapServers"] = request.value.ldap_servers.model_dump(mode="json", by_alias=True)
         if not include_value:
             data.pop("value", None)
         body = RequestV2Post(data=data)
@@ -225,8 +227,8 @@ class UacAPI:
 
 _USERS = "/rest/v2/data/status/userman/users"
 _USERS_KEYS = ("status", "userman", "users")
-# Skeleton: every scalar user field plus authState and permissions; skips appPrefs / permissionsInfo detail.
-_USERS_SKELETON = f"{_USERS}/*/*/.../authState/**/.../.../permissions/**"
+# Skeleton: every scalar user field plus small structured fields; skips appPrefs / permissionsInfo detail.
+_USERS_SKELETON = f"{_USERS}/*/*/.../authState/**/.../.../ldapServers/**/.../.../permissions/**"
 _ROLES = "/rest/v2/data/config/security/users/roles"
 _ROLES_KEYS = ("config", "security", "users", "roles")
 _TEMPLATES = "/rest/v2/data/config/security/users/permissionTemplates"

@@ -48,6 +48,22 @@ def test_update_user_returns_result_and_refreshes_view(app: UacApp, rest: FakeRe
     assert user.revision == rest.user("user-a")["_rev"]
 
 
+def test_admin_keyword_and_property_share_the_server_field(app: UacApp, rest: FakeRest) -> None:
+    user = app.get_user("user-a")
+    assert user is not None
+    user.admin = True
+
+    app.update(user)
+
+    assert user.admin is True
+    assert rest.post_calls[0][1]["value"] == {"isAdmin": True}
+
+    app.update_user(user, admin=False)
+
+    assert user.admin is False
+    assert rest.post_calls[1][1]["value"] == {"isAdmin": False}
+
+
 def test_keyword_update_keeps_an_independent_setter_edit(app: UacApp, rest: FakeRest) -> None:
     user = app.get_user("user-a")
     assert user is not None

@@ -41,7 +41,7 @@ class UacApiUserWrite(UacApiBaseModel):
     no_session: bool | None = Field(default=None, alias="noSession")
     organization: str | None = None
     phone: str | None = None
-    is_admin: bool | None = Field(default=None, alias="isAdmin")
+    admin: bool | None = Field(default=None, alias="isAdmin")
     home_domain: str | None = Field(default=None, alias="homeDomain")
     password: str = Field(default="", repr=False)
     permissions: UacUserPermissions | None = None
@@ -63,7 +63,7 @@ class UacApiUser(UacApiBaseModel):
     email: str = ""
     full_name: str = Field(default="", alias="fullName")
     home_domain: str = Field(default="grp:default", alias="homeDomain")
-    is_admin: bool = Field(default=False, alias="isAdmin")
+    admin: bool = Field(default=False, alias="isAdmin")
     ldap_servers: UacLdapSelection = Field(default_factory=UacLdapSelection, alias="ldapServers")
     locale: str = ""
     name: str
