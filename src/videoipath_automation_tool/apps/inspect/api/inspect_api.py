@@ -205,7 +205,13 @@ class InspectAPI:
     def update_virtual_instances(
         self, data: InspectApiUpdateVirtualInstancesData
     ) -> InspectApiUpdateVirtualInstancesResponse:
-        """Create virtual devices (UI: Create virtual devices); wire also supports update/remove."""
+        """Create virtual devices (UI: Create virtual devices); wire also supports update/remove.
+
+        From VideoIPath 2026 on the add/update entries are sent in the ``blueprint`` wrapper the
+        server requires there (see :meth:`InspectApiUpdateVirtualInstancesData.as_blueprints`).
+        """
+        if self._server_major() >= _VIRTUAL_BLUEPRINT_MAJOR:
+            data = data.as_blueprints()
         request = InspectApiUpdateVirtualInstancesRequest(data=data)
         response = self.vip_connector.rest.post("/rest/v2/actions/status/network/updateVirtualInstances", request)
         return InspectApiUpdateVirtualInstancesResponse.model_validate(_post_envelope(response))
@@ -222,8 +228,17 @@ class InspectAPI:
         response = self.vip_connector.rest.post("/rest/v2/actions/status/network/addVirtualTopology", request)
         return InspectApiSimpleActionResponse.model_validate(_post_envelope(response))
 
+    def _server_major(self) -> int:
+        """The server's major year (``2026`` for ``2026.4.2``); ``0`` when the version cannot be parsed."""
+        major = self.vip_connector.videoipath_version.split(".", 1)[0]
+        return int(major) if major.isdigit() else 0
+
 
 # --- Internal ---
+
+# First major year whose updateVirtualInstances wraps add/update entries in ``blueprint`` (verified 2026.4.2;
+# 2025.4.27 still takes the bare module list).
+_VIRTUAL_BLUEPRINT_MAJOR = 2026
 
 
 def _factory_label_device_roots(*element_ids: str) -> list[str]:

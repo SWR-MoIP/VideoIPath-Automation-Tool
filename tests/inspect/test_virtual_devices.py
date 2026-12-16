@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from videoipath_automation_tool.apps.inspect.api import InspectAPI
+from videoipath_automation_tool.apps.inspect.app import actions as actions_module
 from videoipath_automation_tool.apps.inspect.app.actions import InspectActionsMixin
 from videoipath_automation_tool.apps.inspect.app.write import InspectWriteMixin
 from videoipath_automation_tool.apps.inspect.domain.device import InspectDevice, VirtualDeviceSpec
@@ -30,10 +31,12 @@ from videoipath_automation_tool.apps.inspect.model.virtual import (
     InspectApiUpdateVirtualInstancesData,
     InspectApiUpdateVirtualInstancesResponse,
     InspectApiUpdateVirtualTemplatesData,
+    InspectApiVirtualDeviceBlueprintWriteBody,
     InspectApiVirtualDeviceInstance,
     InspectApiVirtualTemplateItem,
 )
 from videoipath_automation_tool.apps.inspect.snapshot import InspectSnapshot
+from videoipath_automation_tool.connector.errors import ApiHttpError
 
 
 def test_virtual_templates_fixture_parses(load: Callable[[str], dict[str, Any]]) -> None:
@@ -157,6 +160,29 @@ def test_create_virtual_device_singular(load: Callable[[str], dict[str, Any]]) -
     assert device.is_virtual is True
 
 
+def test_create_virtual_devices_waits_until_the_collector_lists_them(
+    load: Callable[[str], dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A busy collector lists a new virtual device late; create retries the skeleton read until it does."""
+    monkeypatch.setattr(actions_module.time, "sleep", lambda _seconds: None)
+    app = _App(post_data=load("update_virtual_instances_create.json")["data"])
+    reads = iter([[], [], [_virtual_skeleton_node("virtual.1", "Virtual Device 1")]])
+    app._inspect_api.get_device_skeleton = lambda: next(reads)  # type: ignore[method-assign]
+    device = app.create_virtual_device(VirtualDeviceSpec.from_ports("generic_bidir"))
+    assert device.id == "virtual.1"
+    assert app._snapshot.upsert_calls == [["virtual.1"]] * 3
+
+
+def test_create_virtual_device_raises_when_never_listed(
+    load: Callable[[str], dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(actions_module, "_VIRTUAL_DEVICE_VISIBLE_TIMEOUT", 0.0)
+    app = _App(post_data=load("update_virtual_instances_create.json")["data"], skeleton_nodes=[])
+    with pytest.raises(InspectError, match=r"virtual\.1"):
+        app.create_virtual_device(VirtualDeviceSpec.from_ports("generic_bidir"))
+    assert app._snapshot.upsert_calls == [["virtual.1"]]
+
+
 def test_create_virtual_device_raises_on_failure() -> None:
     app = _App(
         post_data={
@@ -180,7 +206,82 @@ def test_remove_device_from_topology_uses_update_topology_for_virtual(
     assert result.ok is True
     assert len(api.update_calls) == 1
     assert api.update_calls[0].remove == ["virtual.1"]
+    assert api.virtual_definition_reads == 1
     assert api.virtual_instance_calls == []
+
+
+def test_remove_virtual_device_also_removes_a_definition_the_server_kept(
+    load: Callable[[str], dict[str, Any]],
+) -> None:
+    """Now and then the server keeps the virtualDevices definition of a removed node; commit removes it."""
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1", "virtual.2"])
+    app = _WriteApp(api)
+    result = app.remove_device_from_topology("virtual.1")
+    assert result.ok is True
+    assert len(api.virtual_instance_calls) == 1
+    assert api.virtual_instance_calls[0].remove == ["virtual.1"]
+    assert api.virtual_instance_calls[0].add == []
+
+
+def test_remove_physical_device_does_not_read_virtual_definitions(
+    load: Callable[[str], dict[str, Any]],
+) -> None:
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1"])
+    app = _WriteApp(api)
+    app.remove_device_from_topology("device5")
+    assert api.virtual_definition_reads == 0
+    assert api.virtual_instance_calls == []
+
+
+def test_failed_definition_cleanup_is_logged_not_raised(
+    load: Callable[[str], dict[str, Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The topology removal has committed, so a rejected definition cleanup only warns."""
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1"], cleanup_msg=["boom"])
+    app = _WriteApp(api)
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = app.remove_device_from_topology("virtual.1")
+    assert result.ok is True
+    assert "removing their definition failed: boom" in caplog.text
+
+
+_CLEANUP_ERRORS = [
+    pytest.param(TimeoutError("Timeout while requesting '/example'"), id="timeout"),
+    pytest.param(ConnectionError("Connection error while requesting '/example'"), id="connection"),
+    pytest.param(
+        ApiHttpError(method="POST", url="/example", status_code=500, reason="Internal Server Error"), id="http"
+    ),
+]
+
+
+@pytest.mark.parametrize("error", _CLEANUP_ERRORS)
+def test_definition_read_error_is_logged_and_the_commit_goes_on(
+    load: Callable[[str], dict[str, Any]], caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Reading the definitions after the topology removal fails: the commit still succeeds and refreshes."""
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1"], read_error=error)
+    app = _WriteApp(api)
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = app.remove_device_from_topology("virtual.1")
+    assert result.ok is True
+    assert f"reading their definitions failed: {error}" in caplog.text
+    assert api.virtual_instance_calls == []
+    assert [call["removed_ids"] for call in app._snapshot.post_commit_calls] == [["virtual.1"]]
+
+
+@pytest.mark.parametrize("error", _CLEANUP_ERRORS)
+def test_definition_remove_error_is_logged_and_the_commit_goes_on(
+    load: Callable[[str], dict[str, Any]], caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Removing a kept definition fails: the commit still succeeds and refreshes."""
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1"], cleanup_error=error)
+    app = _WriteApp(api)
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = app.remove_device_from_topology("virtual.1")
+    assert result.ok is True
+    assert f"removing their definition failed: {error}" in caplog.text
+    assert len(api.virtual_instance_calls) == 1
+    assert [call["removed_ids"] for call in app._snapshot.post_commit_calls] == [["virtual.1"]]
 
 
 def test_transaction_remove_virtual_and_physical_uses_update_topology(
@@ -243,7 +344,7 @@ def test_invalid_inputs_rejected() -> None:
 def test_api_virtual_reads_and_writes(load: Callable[[str], dict[str, Any]]) -> None:
     templates_data = load("virtual_templates.json")["data"]
     rest = _FakeRest(get_data=templates_data, post_data=load("update_virtual_instances_create.json")["data"])
-    api = InspectAPI(SimpleNamespace(rest=rest))
+    api = InspectAPI(SimpleNamespace(rest=rest, videoipath_version="2025.4.9"))
     templates = api.get_virtual_templates()
     assert templates[0].id == "generic_bidir"
     assert rest.get_calls[0][0].endswith("/virtualTemplates/**")
@@ -267,6 +368,37 @@ def test_api_virtual_reads_and_writes(load: Callable[[str], dict[str, Any]]) -> 
     )
     assert rest.post_calls[1][0].endswith("/updateVirtualTemplates")
     assert rest.post_calls[2][0].endswith("/addVirtualTopology")
+
+
+@pytest.mark.parametrize("version", ["2025.4.9", "2025.4.27"])
+def test_update_virtual_instances_sends_bare_modules_before_2026(
+    version: str, load: Callable[[str], dict[str, Any]]
+) -> None:
+    rest = _FakeRest(post_data=load("update_virtual_instances_create.json")["data"])
+    api = InspectAPI(SimpleNamespace(rest=rest, videoipath_version=version))
+    body = VirtualDeviceSpec.from_ports("ip_in").to_wire()
+    api.update_virtual_instances(InspectApiUpdateVirtualInstancesData(add=[body], update={"virtual.1": body}))
+    data = rest.post_calls[0][1]["data"]
+    modules = [{"moduleNumber": None, "vertices": [{"templateId": "ip_in", "count": 1}]}]
+    assert data["add"] == [{"modules": modules}]
+    assert data["update"] == {"virtual.1": {"modules": modules}}
+
+
+def test_update_virtual_instances_wraps_blueprint_from_2026(load: Callable[[str], dict[str, Any]]) -> None:
+    """2026 rejects the bare module list: each entry needs ``blueprint`` and a (nullable) ``coordinates``."""
+    rest = _FakeRest(post_data=load("update_virtual_instances_create.json")["data"])
+    api = InspectAPI(SimpleNamespace(rest=rest, videoipath_version="2026.4.2"))
+    body = VirtualDeviceSpec.from_ports("ip_in").to_wire()
+    placed = InspectApiVirtualDeviceBlueprintWriteBody(blueprint=body, coordinates={"x": 10, "y": 20})
+    api.update_virtual_instances(InspectApiUpdateVirtualInstancesData(add=[body, placed], update={"virtual.1": body}))
+    data = rest.post_calls[0][1]["data"]
+    blueprint = {"modules": [{"moduleNumber": None, "vertices": [{"templateId": "ip_in", "count": 1}]}]}
+    assert data["add"] == [
+        {"blueprint": blueprint, "coordinates": None},
+        {"blueprint": blueprint, "coordinates": {"x": 10, "y": 20}},
+    ]
+    assert data["update"] == {"virtual.1": {"blueprint": blueprint, "coordinates": None}}
+    assert data["remove"] == [] and data["force"] is False
 
 
 def test_upsert_devices_from_skeleton_indexes_virtual_nodes() -> None:
@@ -324,6 +456,7 @@ class _RecordingSnapshot:
     def __init__(self, devices: dict[str, InspectDevice] | None = None) -> None:
         self.network_refresh_calls: list[list[str]] = []
         self.upsert_calls: list[list[str]] = []
+        self.post_commit_calls: list[dict[str, Any]] = []
         self._devices = devices or {}
 
     def apply_network_refresh(self, device_ids: list[str]) -> None:
@@ -336,7 +469,7 @@ class _RecordingSnapshot:
         return self._devices.get(device_id)
 
     def apply_post_commit(self, **kwargs: Any) -> None:
-        return None
+        self.post_commit_calls.append(kwargs)
 
 
 class _App(InspectActionsMixin):
@@ -349,7 +482,7 @@ class _App(InspectActionsMixin):
     ) -> None:
         self._logger = logging.getLogger("test")
         rest = _FakeRest(get_data=get_data, post_data=post_data, skeleton_nodes=skeleton_nodes)
-        self._inspect_api = InspectAPI(SimpleNamespace(rest=rest))
+        self._inspect_api = InspectAPI(SimpleNamespace(rest=rest, videoipath_version="2025.4.9"))
         # Bind skeleton fetch onto the API for recording-snapshot tests that call real upsert.
         self._inspect_api.get_device_skeleton = lambda: list(skeleton_nodes or [])  # type: ignore[method-assign]
         if snapshot is not None:
@@ -377,18 +510,56 @@ class _App(InspectActionsMixin):
 
 
 class _FakeWriteAPI:
-    def __init__(self, topology_response: dict[str, Any]) -> None:
+    """Topology writes plus the virtualDevices definitions (``virtual_definitions``: ids the server still lists).
+
+    ``read_error`` / ``cleanup_error`` are raised by the definitions read / ``updateVirtualInstances``.
+    """
+
+    def __init__(
+        self,
+        topology_response: dict[str, Any],
+        *,
+        virtual_definitions: list[str] | None = None,
+        cleanup_msg: list[str] | None = None,
+        read_error: Exception | None = None,
+        cleanup_error: Exception | None = None,
+    ) -> None:
         self.update_response = InspectApiUpdateTopologyResponse.model_validate(topology_response)
         self.update_calls: list[Any] = []
-        self.virtual_instance_calls: list[Any] = []
+        self.virtual_definitions = list(virtual_definitions or [])
+        self.virtual_definition_reads = 0
+        self.virtual_instance_calls: list[InspectApiUpdateVirtualInstancesData] = []
+        self._cleanup_msg = cleanup_msg or []
+        self._read_error = read_error
+        self._cleanup_error = cleanup_error
 
     def update_topology(self, delta: Any) -> InspectApiUpdateTopologyResponse:
         self.update_calls.append(delta)
         return self.update_response
 
-    def update_virtual_instances(self, data: Any) -> Any:
+    def get_virtual_devices(self) -> list[InspectApiVirtualDeviceInstance]:
+        self.virtual_definition_reads += 1
+        if self._read_error is not None:
+            raise self._read_error
+        return [InspectApiVirtualDeviceInstance(_id=device_id) for device_id in self.virtual_definitions]
+
+    def update_virtual_instances(
+        self, data: InspectApiUpdateVirtualInstancesData
+    ) -> InspectApiUpdateVirtualInstancesResponse:
         self.virtual_instance_calls.append(data)
-        raise AssertionError("updateVirtualInstances must not be used for virtual device removal")
+        if self._cleanup_error is not None:
+            raise self._cleanup_error
+        ok = not self._cleanup_msg
+        return InspectApiUpdateVirtualInstancesResponse.model_validate(
+            {
+                "data": {
+                    "addedDeviceLabels": {},
+                    "res": {"msg": self._cleanup_msg, "ok": ok},
+                    "validation": {"createIds": [], "details": {}, "result": {"msg": [], "ok": True}},
+                },
+                "header": _ok_header().model_dump(),
+            }
+        )
 
 
 class _WriteApp(InspectWriteMixin):

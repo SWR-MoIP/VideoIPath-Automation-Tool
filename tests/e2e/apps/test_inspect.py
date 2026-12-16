@@ -38,9 +38,7 @@ from ..helpers import (
     create_test_tag,
     discover_port_cursors,
     edges_between,
-    module_test_tag_id,
     router_ports,
-    test_tag_id,
     unique_label,
 )
 
@@ -212,16 +210,23 @@ def test_edge_pair_refresh(app: VideoIPathApp, topology_builder: TopologyBuilder
 
 
 def test_transaction_atomicity(app: VideoIPathApp, topology_builder: TopologyBuilder) -> None:
+    """A commit the server rejects applies none of its changes.
+
+    The rejected change is an edge between vertices that do not exist. Removing an unknown id is no
+    rejection to rely on: 2025.4.9 rejected it, 2025.4.27 and 2026.4.2 ignore it and commit.
+    """
     id_a, id_b = topology_builder.add_devices([("ATOM-A", 2), ("ATOM-B", 2)])
     topology_builder.link(id_a, id_b)
     app.inspect.refresh()
-    edge_id = edges_between(app, id_a, id_b)[0].id
+    edge = edges_between(app, id_a, id_b)[0]
+    weight = edge.weight
     with pytest.raises(InspectCommitError), app.inspect.transaction() as tx:
-        tx.update_edge(edge_id, weight=13)
-        tx.remove("does-not-exist::also-not-real")
+        tx.update_edge(edge.id, weight=(weight or 0) + 13)
+        tx.connect("e2e-missing.0.1", "e2e-missing.0.2", bidirectional=False)
         tx.commit()
     app.inspect.refresh()
-    assert any(edge.id == edge_id for edge in app.inspect.edges)
+    (edge_after,) = [e for e in app.inspect.edges if e.id == edge.id]
+    assert edge_after.weight == weight
 
 
 def test_conflict_detection(app: VideoIPathApp, topology_builder: TopologyBuilder) -> None:
@@ -242,8 +247,7 @@ def test_conflict_detection(app: VideoIPathApp, topology_builder: TopologyBuilde
 
 def test_assign_tag_to_port(app: VideoIPathApp, topology_builder: TopologyBuilder) -> None:
     (device_id,) = topology_builder.add_devices([("TAG-A", 2)])
-    create_test_tag(app)
-    tag_id = test_tag_id(app)
+    tag_id = create_test_tag(app)
     app.inspect.refresh()
     device = app.inspect.get_device(device_id)
     assert device is not None
@@ -261,8 +265,7 @@ def test_assign_tag_to_port(app: VideoIPathApp, topology_builder: TopologyBuilde
 
 def test_assign_and_unassign_module_tag(app: VideoIPathApp, topology_builder: TopologyBuilder) -> None:
     (device_id,) = topology_builder.add_devices([("MOD-TAG-A", 2)])
-    create_module_test_tag(app)
-    tag_id = module_test_tag_id(app)
+    tag_id = create_module_test_tag(app)
     app.inspect.refresh()
     device = app.inspect.get_device(device_id)
     assert device is not None
@@ -566,3 +569,19 @@ def test_create_virtual_device(app: VideoIPathApp, e2e_map_origins) -> None:
     assert loaded.label == label
     assert loaded.coordinates is not None
     assert loaded.coordinates["x"] == x and loaded.coordinates["y"] == y
+
+
+def test_remove_virtual_device(app: VideoIPathApp) -> None:
+    """Removing a virtual device drops its topology node and its ``virtualDevices`` definition."""
+    templates = {template.id for template in app.inspect.list_port_templates()}
+    if not {"ip_in", "ip_out"} <= templates:
+        pytest.skip("Port templates ip_in/ip_out not available on this server.")
+    device = app.inspect.create_virtual_device(VirtualDeviceSpec.from_ports(("ip_in", 1), ("ip_out", 1)))
+    device.label = unique_label("VIRTUAL-RM")
+    app.inspect.update(device)  # labelled first, so the next sweep catches it if removal fails
+
+    assert app.inspect.remove_device_from_topology(device.id).ok is True
+    app.inspect.refresh()
+    assert app.inspect.get_device(device.id) is None
+    definitions = {definition.id for definition in app.inspect._inspect_api.get_virtual_devices()}
+    assert device.id not in definitions

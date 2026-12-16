@@ -1467,6 +1467,45 @@ exposes **create** via this action only; metadata edits and device removal use
 `updateTopology`. Created devices start with `coordinates: null` until placed
 via `place_device` / `update_device`.
 
+**From 2026 on** (verified 2026.4.2) each `add` entry and each `update` value
+wraps the module list in `blueprint` and carries `coordinates`; both keys are
+mandatory, `coordinates` may be `null`, and `moduleNumber` must be present
+(`null` allowed). The bare 2025 body is rejected with HTTP 400
+(*Mandatory field 'blueprint' not present in input*). `InspectAPI` sends the
+2026 shape when the server's major year is 2026 or later; the response is
+unchanged.
+
+```json
+{
+  "add": [
+    {
+      "blueprint": {
+        "modules": [
+          { "moduleNumber": null, "vertices": [{ "templateId": "ip_in", "count": 1 }] }
+        ]
+      },
+      "coordinates": null
+    }
+  ]
+}
+```
+
+The collector lists a new device under `status/collector/inspect/nodeStatus`
+asynchronously: on an idle server at the first read after the action returns,
+on a busy one (2025.4.27 during the e2e suite) only after a while, so
+`create_virtual_devices` re-reads the device skeleton for up to 15 s.
+
+Removing a virtual device via `updateTopology` (as the GUI does) removes its
+node and, on 2025.4.27 and 2026.4.2 alike, normally its entry in
+`status/network/virtualDevices` too (on 2026.4.2 a moment after the action
+returns). Now and then the server keeps that entry: an orphan definition that no
+topology view lists (seen once on each version, against none in 24 removals).
+So after a committed removal the transaction reads `virtualDevices` and removes
+any entry of a removed `virtual.N` that is still listed, via
+`updateVirtualInstances` with `remove`. Removing an id the server dropped in the
+meantime is accepted (`ok`) on both versions; a rejected cleanup is logged as a
+warning, since the topology removal has already committed.
+
 Fixture: `tests/inspect/fixtures/2025.4.9/update_virtual_instances_create.json`.
 
 `lookupInspectDevice` for a virtual device exposes the same module list under
@@ -1618,8 +1657,14 @@ Failure modes (verified 2025.4.9):
 | Apply gate | `false` | `true` | `remove: ["unknown-id"]` → *Cannot remove non-existent object* |
 | Bad edge reference | `false` | `true` | `replaceEdges` with non-existent `fromId` |
 
-- **No partial apply**: mixing a valid `replaceEdges` with an invalid `remove`
-  in one commit fails entirely (`items: []`) — reject-before-apply.
+- **Unknown remove ids are version-dependent**: the apply-gate row above holds
+  for 2025.4.9 only. 2025.4.27 and 2026.4.2 accept the commit and report
+  `items[].res.msg: ["Ignored remove operation"]` with `ok: true`. A
+  non-existent `fromId` in `replaceEdges` is rejected on all three versions
+  (*Cannot create edge/transform … with non-existent 'from' vertex …*).
+- **No partial apply**: mixing a valid `replaceEdges` with an invalid one
+  in one commit fails entirely (`items: []`) — reject-before-apply (2025.4.9
+  with an invalid `remove`; 2025.4.27 and 2026.4.2 with a non-existent `fromId`).
 - **`force: true` does not bypass apply-gate errors** (`res.ok` stays `false`
   for non-existent remove keys).
 - **`replaceDevices` takes the edit form, not the persisted element**

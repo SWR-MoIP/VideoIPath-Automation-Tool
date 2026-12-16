@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from videoipath_automation_tool.apps.inspect import snapshot as snapshot_module
 from videoipath_automation_tool.apps.inspect.model.actions import (
     InspectApiLookupEdgesResponse,
     InspectApiLookupVerticesResponse,
@@ -485,6 +486,102 @@ def test_post_commit_refetch_failure_does_not_raise_and_self_heals(
     # Next access re-fetches (self-heal) and succeeds.
     assert snap.get_device("leaf-a").label == "LEAF-A"
     assert calls["n"] == 2
+
+
+def test_post_commit_waits_until_the_collector_shows_a_committed_label(
+    snapshot: tuple[InspectSnapshot, FakeFetcher], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A busy server's collector shows a commit late: the first re-fetch still has the old label."""
+    snap, fetcher = snapshot
+    sleeps = _no_sleep(monkeypatch)
+    answers = iter(
+        [
+            _detail_node("leaf-a", "LEAF-A", ["leaf-a.dev.0.up1"]),
+            _detail_node("leaf-a", "LEAF-A-NEW", ["leaf-a.dev.0.up1"]),
+        ]
+    )
+    fetcher.get_device_detail = lambda device_id: next(answers)
+
+    snap.apply_post_commit(
+        device_ids=["leaf-a"],
+        mark_paths_stale=False,
+        expected_device_fields={"leaf-a": {"descriptor.label": "LEAF-A-NEW"}},
+    )
+
+    assert sleeps == [snapshot_module._POST_COMMIT_POLL_INTERVAL]
+    assert snap.get_device("leaf-a").label == "LEAF-A-NEW"
+
+
+def test_post_commit_gives_up_logs_and_marks_the_device_stale(
+    snapshot: tuple[InspectSnapshot, FakeFetcher], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    snap, fetcher = snapshot
+    _no_sleep(monkeypatch)
+    monkeypatch.setattr(snapshot_module, "_POST_COMMIT_WAIT", 0.0)
+
+    with caplog.at_level("WARNING", logger="videoipath_automation_tool_inspect_snapshot"):
+        snap.apply_post_commit(
+            device_ids=["leaf-a"],
+            mark_paths_stale=False,
+            expected_device_fields={"leaf-a": {"descriptor.label": "LEAF-A-NEW", "tags": ["vipat-e2e"]}},
+        )
+
+    assert "does not show it yet for leaf-a (descriptor.label, tags)" in caplog.text
+    calls = len(fetcher.device_detail_calls)
+    snap.get_device("leaf-a")  # stale: re-read on the next access
+    assert len(fetcher.device_detail_calls) == calls + 1
+
+
+def test_post_commit_compares_only_fields_the_collector_shows(
+    snapshot: tuple[InspectSnapshot, FakeFetcher], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tags compare as a set, coordinates as numbers; fields the collector lacks are not waited for."""
+    snap, fetcher = snapshot
+    sleeps = _no_sleep(monkeypatch)
+    node = _detail_node("leaf-a", "LEAF-A", ["leaf-a.dev.0.up1"])
+    node.tags = ["b", "a"]
+    fetcher._details["leaf-a"] = node
+
+    snap.apply_post_commit(
+        device_ids=["leaf-a"],
+        mark_paths_stale=False,
+        expected_device_fields={
+            "leaf-a": {"tags": ["a", "b"], "coordinates": {"x": 0.0, "y": 0}, "sdpStrategy": "never", "siteId": "x"}
+        },
+    )
+
+    assert sleeps == []
+
+
+def test_post_commit_waits_for_a_removed_edge_to_disappear(monkeypatch: pytest.MonkeyPatch) -> None:
+    edge = _edge("leaf-a", "leaf-a.dev.0.up1", "spine-a", "spine-a.dev.0.swp1")
+    snap, fetcher = _edge_snapshot([_pair("leaf-a", "spine-a", primary=[edge])])
+    sleeps = _no_sleep(monkeypatch)
+    answers = iter([_pair("leaf-a", "spine-a", primary=[edge]), _pair("leaf-a", "spine-a")])
+    fetcher.get_edge_pair = lambda pair_id: next(answers)
+
+    snap.apply_post_commit(
+        removed_ids=[edge["id"]],
+        pair_ids=["leaf-a::spine-a"],
+        mark_paths_stale=False,
+        expected_edges={edge["id"]: False},
+    )
+
+    assert len(sleeps) == 1
+    assert snap.edges == []
+
+
+def test_post_commit_waits_for_a_new_edge_to_appear(monkeypatch: pytest.MonkeyPatch) -> None:
+    edge = _edge("leaf-a", "leaf-a.dev.0.up1", "spine-a", "spine-a.dev.0.swp1")
+    snap, fetcher = _edge_snapshot([])
+    sleeps = _no_sleep(monkeypatch)
+    answers = iter([None, _pair("leaf-a", "spine-a", primary=[edge])])
+    fetcher.get_edge_pair = lambda pair_id: next(answers)
+
+    snap.apply_post_commit(pair_ids=["leaf-a::spine-a"], mark_paths_stale=False, expected_edges={edge["id"]: True})
+
+    assert len(sleeps) == 1
+    assert _ids(snap.edges) == [edge["id"]]
 
 
 def test_apply_network_refresh_adds_new_device_and_edge(snapshot: tuple[InspectSnapshot, FakeFetcher]) -> None:
@@ -1074,6 +1171,12 @@ def _fixture_device_id(device_pid: str) -> str:
 
 def _ids(edges: list[InspectEdge]) -> list[str]:
     return sorted(edge.id for edge in edges)
+
+
+def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    sleeps: list[float] = []
+    monkeypatch.setattr(snapshot_module.time, "sleep", sleeps.append)
+    return sleeps
 
 
 def _pair_edges(snap: InspectSnapshot, pair_id: str) -> dict[str, InspectEdge]:
