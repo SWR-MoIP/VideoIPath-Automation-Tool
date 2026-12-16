@@ -42,7 +42,7 @@ pip install videoipath-automation-tool
 For production use, it is recommended to pin a minor version, as minor releases may contain breaking changes until 1.0:
 
 ```bash
-pip install "videoipath-automation-tool~=0.11.0"
+pip install "videoipath-automation-tool~=0.16.0"
 ```
 
 **Note:** By default, the latest Long-Term Support (LTS) version (currently **2025.4.30**) is used for schema validation and IntelliSense.
