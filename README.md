@@ -45,7 +45,7 @@ For production use, it is recommended to pin a minor version, as minor releases 
 pip install "videoipath-automation-tool~=0.11.0"
 ```
 
-**Note:** By default, the latest Long-Term Support (LTS) version (currently **2024.4.30**) is used for schema validation and IntelliSense.
+**Note:** By default, the latest Long-Term Support (LTS) version (currently **2025.4.30**) is used for schema validation and IntelliSense.
 
 To switch to a specific version, see the [Driver Versioning Guide](https://github.com/SWR-MoIP/VideoIPath-Automation-Tool/blob/main/docs/driver-versioning.md)
 
