@@ -29,6 +29,7 @@ from collections.abc import Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
+import requests
 from pydantic import Field
 
 from videoipath_automation_tool.apps.inspect.control import (
@@ -72,6 +73,7 @@ from videoipath_automation_tool.apps.inspect.model.update_topology import (
     InspectApiUpdateTopologyResponse,
 )
 from videoipath_automation_tool.apps.inspect.model.virtual import InspectApiUpdateVirtualInstancesData
+from videoipath_automation_tool.connector.errors import ApiError
 from videoipath_automation_tool.utils.cross_app_utils import field_diffs
 
 if TYPE_CHECKING:
@@ -560,7 +562,8 @@ class InspectTransaction:
         Topology entries go through ``updateTopology``. Module tag intents are applied
         afterward via ``assignTag`` / ``unassignTag`` (not one atomic server transaction).
         A removed virtual device whose ``virtualDevices`` definition the server kept is
-        then removed via ``updateVirtualInstances`` as well.
+        then removed via ``updateVirtualInstances`` as well; that cleanup never fails the
+        commit (a rejection, timeout or connection error is logged).
 
         Raises:
             InspectCommitConflictError: a staged entity changed on the server since staging.
@@ -866,25 +869,40 @@ class InspectTransaction:
 
         The server drops a virtual device's definition together with its topology node, but now and
         then keeps it (seen on 2025.4.27 and 2026.4.2): an orphan that no topology view lists. The
-        topology removal has committed by now, so a failed cleanup is logged, not raised.
+        topology removal has committed by now, so a failed cleanup (rejected by the server, timed
+        out, or not reached) is logged, not raised, and the commit goes on.
         """
         removed = {
             e.entity_id for e in entries if e.remove and e.kind == _DEVICE and _is_virtual_device_id(e.entity_id)
         }
         if not removed:
             return
-        leftover = sorted(d.id for d in self._api.get_virtual_devices() if d.id in removed)
+        try:
+            definitions = self._api.get_virtual_devices()
+        except _CLEANUP_ERRORS as error:
+            self._logger.warning(
+                "Virtual device(s) %s left the topology, but reading their definitions failed: %s",
+                sorted(removed),
+                error,
+            )
+            return
+        leftover = sorted(d.id for d in definitions if d.id in removed)
         if not leftover:
             return
-        response = self._api.update_virtual_instances(InspectApiUpdateVirtualInstancesData(remove=leftover))
+        try:
+            response = self._api.update_virtual_instances(InspectApiUpdateVirtualInstancesData(remove=leftover))
+        except _CLEANUP_ERRORS as error:
+            self._warn_definition_left(leftover, str(error))
+            return
         if response.header.ok and response.data.res.ok and response.data.validation.result.ok:
             self._logger.debug("Removed virtual device definition(s) the server kept: %s", leftover)
             return
         messages = [*response.header.msg, *response.data.res.msg, *response.data.validation.result.msg]
+        self._warn_definition_left(leftover, "; ".join(str(m) for m in messages if m) or "rejected by the server")
+
+    def _warn_definition_left(self, device_ids: list[str], reason: str) -> None:
         self._logger.warning(
-            "Virtual device(s) %s left the topology, but removing their definition failed: %s",
-            leftover,
-            "; ".join(str(m) for m in messages if m) or "rejected by the server",
+            "Virtual device(s) %s left the topology, but removing their definition failed: %s", device_ids, reason
         )
 
     def _module_local_tags(self, module_id: str) -> list[str]:
@@ -942,6 +960,11 @@ _DEVICE = "device"
 _VERTEX = "vertex"
 _EDGE = "edge"
 _MODULE = "module"
+
+# Errors of the post-commit virtual definition cleanup that are logged instead of failing a commit
+# that has applied: HTTP / API errors, timeouts and connection errors (OSError, RequestException),
+# and responses that do not parse (ValueError, which includes pydantic's ValidationError).
+_CLEANUP_ERRORS = (ApiError, OSError, requests.RequestException, ValueError)
 
 
 def _type_field_intents(

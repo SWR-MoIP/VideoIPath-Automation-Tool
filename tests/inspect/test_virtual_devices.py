@@ -36,6 +36,7 @@ from videoipath_automation_tool.apps.inspect.model.virtual import (
     InspectApiVirtualTemplateItem,
 )
 from videoipath_automation_tool.apps.inspect.snapshot import InspectSnapshot
+from videoipath_automation_tool.connector.errors import ApiHttpError
 
 
 def test_virtual_templates_fixture_parses(load: Callable[[str], dict[str, Any]]) -> None:
@@ -244,6 +245,45 @@ def test_failed_definition_cleanup_is_logged_not_raised(
     assert "removing their definition failed: boom" in caplog.text
 
 
+_CLEANUP_ERRORS = [
+    pytest.param(TimeoutError("Timeout while requesting '/example'"), id="timeout"),
+    pytest.param(ConnectionError("Connection error while requesting '/example'"), id="connection"),
+    pytest.param(
+        ApiHttpError(method="POST", url="/example", status_code=500, reason="Internal Server Error"), id="http"
+    ),
+]
+
+
+@pytest.mark.parametrize("error", _CLEANUP_ERRORS)
+def test_definition_read_error_is_logged_and_the_commit_goes_on(
+    load: Callable[[str], dict[str, Any]], caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Reading the definitions after the topology removal fails: the commit still succeeds and refreshes."""
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1"], read_error=error)
+    app = _WriteApp(api)
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = app.remove_device_from_topology("virtual.1")
+    assert result.ok is True
+    assert f"reading their definitions failed: {error}" in caplog.text
+    assert api.virtual_instance_calls == []
+    assert [call["removed_ids"] for call in app._snapshot.post_commit_calls] == [["virtual.1"]]
+
+
+@pytest.mark.parametrize("error", _CLEANUP_ERRORS)
+def test_definition_remove_error_is_logged_and_the_commit_goes_on(
+    load: Callable[[str], dict[str, Any]], caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Removing a kept definition fails: the commit still succeeds and refreshes."""
+    api = _FakeWriteAPI(load("update_topology_success.json"), virtual_definitions=["virtual.1"], cleanup_error=error)
+    app = _WriteApp(api)
+    with caplog.at_level(logging.WARNING, logger="test"):
+        result = app.remove_device_from_topology("virtual.1")
+    assert result.ok is True
+    assert f"removing their definition failed: {error}" in caplog.text
+    assert len(api.virtual_instance_calls) == 1
+    assert [call["removed_ids"] for call in app._snapshot.post_commit_calls] == [["virtual.1"]]
+
+
 def test_transaction_remove_virtual_and_physical_uses_update_topology(
     load: Callable[[str], dict[str, Any]],
 ) -> None:
@@ -416,6 +456,7 @@ class _RecordingSnapshot:
     def __init__(self, devices: dict[str, InspectDevice] | None = None) -> None:
         self.network_refresh_calls: list[list[str]] = []
         self.upsert_calls: list[list[str]] = []
+        self.post_commit_calls: list[dict[str, Any]] = []
         self._devices = devices or {}
 
     def apply_network_refresh(self, device_ids: list[str]) -> None:
@@ -428,7 +469,7 @@ class _RecordingSnapshot:
         return self._devices.get(device_id)
 
     def apply_post_commit(self, **kwargs: Any) -> None:
-        return None
+        self.post_commit_calls.append(kwargs)
 
 
 class _App(InspectActionsMixin):
@@ -469,7 +510,10 @@ class _App(InspectActionsMixin):
 
 
 class _FakeWriteAPI:
-    """Topology writes plus the virtualDevices definitions (``virtual_definitions``: ids the server still lists)."""
+    """Topology writes plus the virtualDevices definitions (``virtual_definitions``: ids the server still lists).
+
+    ``read_error`` / ``cleanup_error`` are raised by the definitions read / ``updateVirtualInstances``.
+    """
 
     def __init__(
         self,
@@ -477,6 +521,8 @@ class _FakeWriteAPI:
         *,
         virtual_definitions: list[str] | None = None,
         cleanup_msg: list[str] | None = None,
+        read_error: Exception | None = None,
+        cleanup_error: Exception | None = None,
     ) -> None:
         self.update_response = InspectApiUpdateTopologyResponse.model_validate(topology_response)
         self.update_calls: list[Any] = []
@@ -484,6 +530,8 @@ class _FakeWriteAPI:
         self.virtual_definition_reads = 0
         self.virtual_instance_calls: list[InspectApiUpdateVirtualInstancesData] = []
         self._cleanup_msg = cleanup_msg or []
+        self._read_error = read_error
+        self._cleanup_error = cleanup_error
 
     def update_topology(self, delta: Any) -> InspectApiUpdateTopologyResponse:
         self.update_calls.append(delta)
@@ -491,12 +539,16 @@ class _FakeWriteAPI:
 
     def get_virtual_devices(self) -> list[InspectApiVirtualDeviceInstance]:
         self.virtual_definition_reads += 1
+        if self._read_error is not None:
+            raise self._read_error
         return [InspectApiVirtualDeviceInstance(_id=device_id) for device_id in self.virtual_definitions]
 
     def update_virtual_instances(
         self, data: InspectApiUpdateVirtualInstancesData
     ) -> InspectApiUpdateVirtualInstancesResponse:
         self.virtual_instance_calls.append(data)
+        if self._cleanup_error is not None:
+            raise self._cleanup_error
         ok = not self._cleanup_msg
         return InspectApiUpdateVirtualInstancesResponse.model_validate(
             {
