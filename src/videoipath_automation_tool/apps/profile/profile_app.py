@@ -1,7 +1,11 @@
 import logging
 
+from videoipath_automation_tool.apps.profile import gui_limits
+from videoipath_automation_tool.apps.profile.errors import ProfileGuiLimitError
+from videoipath_automation_tool.apps.profile.gui_limits import ProfileGuiLimitViolation
 from videoipath_automation_tool.apps.profile.model.profile_model import Profile, SuperProfile
 from videoipath_automation_tool.apps.profile.profile_api import ProfileAPI
+from videoipath_automation_tool.apps.profile.unknown_fields import unknown_fields
 from videoipath_automation_tool.connector.vip_connector import VideoIPathConnector
 from videoipath_automation_tool.utils.cross_app_utils import create_fallback_logger, generate_uuid_4
 
@@ -99,15 +103,23 @@ class ProfileApp:
         """
         return self._profile_api.get_profiles()
 
-    def add_profile(self, profile: SuperProfile | Profile) -> Profile:
+    def add_profile(self, profile: SuperProfile | Profile, *, check_gui_limits: bool = True) -> Profile:
         """Add a Profile to the VideoIPath System.
 
         Args:
             profile (Profile): Profile object to add.
+            check_gui_limits (bool): Refuse values the GUI profile editor does not allow (default). The server
+                would store them; pass False to write them anyway. For a clone of a Profile read from the
+                server, only values changed since the read are checked.
 
         Returns:
             Profile | None: Profile object if successful, None otherwise.
+
+        Raises:
+            ProfileGuiLimitError: If ``check_gui_limits`` is True and a value is outside the GUI limits.
         """
+        if check_gui_limits:
+            self._raise_on_gui_limit_violations(profile)
         try:
             data = self._profile_api.add_profile(super_profile=profile)
             if data:
@@ -160,15 +172,23 @@ class ProfileApp:
 
         return response
 
-    def update_profile(self, profile: Profile) -> Profile:
+    def update_profile(self, profile: Profile, *, check_gui_limits: bool = True) -> Profile:
         """Update a Profile in the VideoIPath System.
 
         Args:
             profile (Profile): Profile object to update.
+            check_gui_limits (bool): Refuse values the GUI profile editor does not allow (default). The server
+                would store them; pass False to write them anyway. For a Profile read from the server, only
+                values changed since the read are checked.
 
         Returns:
             Profile | None: Profile object if successful, None otherwise.
+
+        Raises:
+            ProfileGuiLimitError: If ``check_gui_limits`` is True and a value is outside the GUI limits.
         """
+        if check_gui_limits:
+            self._raise_on_gui_limit_violations(profile)
         try:
             data = self._profile_api.update_profile(profile)
             if data:
@@ -177,6 +197,38 @@ class ProfileApp:
                 raise ValueError("Error updating Profile. Empty response.")
         except Exception as e:
             raise ValueError(f"Error updating Profile: {e}")
+
+    def check_gui_limits(
+        self, profile: SuperProfile | Profile, *, include_unchanged: bool = False
+    ) -> list[ProfileGuiLimitViolation]:
+        """Return the values of a Profile that the GUI profile editor would not allow.
+
+        ``add_profile()`` and ``update_profile()`` run this check before writing. For a Profile read from
+        the server (or a clone of one), values unchanged since the read are left out: they are already
+        stored, and writing them back changes nothing.
+
+        Args:
+            profile (Profile): Profile object to check.
+            include_unchanged (bool): Also return values unchanged since the read (marked ``unchanged``).
+
+        Returns:
+            list[ProfileGuiLimitViolation]: One entry per value outside the GUI limits; empty if none.
+        """
+        return gui_limits.check_gui_limits(profile, include_unchanged=include_unchanged)
+
+    def unknown_fields(self, profile: SuperProfile | Profile) -> list[str]:
+        """Return the fields of a Profile that the model does not type.
+
+        They are kept and sent back unchanged on update. Reading a Profile logs a warning for such
+        fields (once per field), unless they are known from the supported VideoIPath versions.
+
+        Args:
+            profile (Profile): Profile object to check.
+
+        Returns:
+            list[str]: Dot-separated paths with the server keys, e.g. ``"routingOptions.defaultRouting"``.
+        """
+        return unknown_fields(profile)
 
     def create_profile(self, name: str) -> Profile:
         """Create a new Profile-Object.
@@ -194,8 +246,21 @@ class ProfileApp:
         Args:
             profile (Profile): Profile object to clone.
         """
-        cloned_profile = profile.model_copy()
+        cloned_profile = profile.model_copy(deep=True)
         cloned_profile.id = generate_uuid_4()
         cloned_profile.vid = f"_: {cloned_profile.id}"
         cloned_profile.name += " (clone)"
         return cloned_profile
+
+    # --- Internal ---
+
+    def _raise_on_gui_limit_violations(self, profile: SuperProfile | Profile) -> None:
+        violations = gui_limits.check_gui_limits(profile, include_unchanged=True)
+        changed = [violation for violation in violations if not violation.unchanged]
+        for violation in violations:
+            if violation.unchanged:
+                self._logger.debug(
+                    f"Profile '{profile.name}': {violation} (outside the GUI limits, unchanged since the read)"
+                )
+        if changed:
+            raise ProfileGuiLimitError(profile.name, changed)

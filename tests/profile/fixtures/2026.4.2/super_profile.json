@@ -1,0 +1,169 @@
+{
+  "_id": "6a1f0c2e-26a4-4c02-9d11-000000002026",
+  "_rev": "1-1700000000000",
+  "_vid": "6a1f0c2e-26a4-4c02-9d11-000000002026",
+  "active": true,
+  "alarmGroupTemplate": null,
+  "alarmOptions": {
+    "ignoreAlarmsOnCreate": false,
+    "ignoreAlarmsOnReroute": false,
+    "includeParentModules": false,
+    "reportDisabledDrivers": false,
+    "reportDriverAlarms": false
+  },
+  "alarmTemplate": null,
+  "assignedTags": [
+    "6a1f0c2e-0000-1000-8000-0000000000a1"
+  ],
+  "audioCfg": {
+    "p1": {
+      "codec": "MPEG-1 Layer 2",
+      "enable": true,
+      "rate": 384
+    },
+    "p2": {
+      "codec": "MPEG-1 Layer 2",
+      "enable": false,
+      "rate": 384
+    },
+    "p3": {
+      "codec": "MPEG-1 Layer 2",
+      "enable": false,
+      "rate": 384
+    },
+    "p4": {
+      "codec": "MPEG-1 Layer 2",
+      "enable": false,
+      "rate": 384
+    },
+    "p5": {
+      "codec": "MPEG-1 Layer 2",
+      "enable": false,
+      "rate": 384
+    },
+    "p6": {
+      "codec": "MPEG-1 Layer 2",
+      "enable": false,
+      "rate": 384
+    },
+    "p7": {
+      "codec": "MPEG-1 Layer 2",
+      "enable": false,
+      "rate": 384
+    },
+    "p8": {
+      "codec": "MPEG-1 Layer 2",
+      "enable": false,
+      "rate": 384
+    }
+  },
+  "constraintSets": {
+    "mainFormatsOpt1": [],
+    "mainFormatsOpt2": [],
+    "spareFormatsOpt1": [],
+    "spareFormatsOpt2": [],
+    "useConstraintSets": false
+  },
+  "constraints": {
+    "qos": "10100000",
+    "vlanPriority": "Use Card Setting",
+    "vlanSeparation": "None"
+  },
+  "custom": {
+    "com.nevion.blade_runner.transport_format_jpegxs_ratio": 5
+  },
+  "defaultMCPools": null,
+  "defaultTxVlans": null,
+  "defaultUdpPorts": null,
+  "description": "",
+  "disableSdpTransfer": false,
+  "doAccessControl": false,
+  "doIngressPolice": false,
+  "fecc": 4,
+  "fecr": 4,
+  "fecs": "None",
+  "fecsk": false,
+  "formats": [
+    "format-a"
+  ],
+  "hidden": false,
+  "ipband": 15.0,
+  "keepSendersEnabled": false,
+  "maxBand": 20.0,
+  "maxPathDepth": 0,
+  "mbbOptions": {
+    "waitTimeMillis": 1000
+  },
+  "metricOptions": {
+    "detectFlowLoss": false
+  },
+  "mpegVideo": {
+    "entropyEncoding": "CAVLC",
+    "gopSize": 30,
+    "gopStruct": "Automatic",
+    "subSampling": "4:2:2",
+    "videoCodec": "H.264",
+    "videoDepth": "8 bit"
+  },
+  "name": "profile-a",
+  "overhead": 0.0,
+  "packetLen": 188,
+  "packets": 7,
+  "protection": "None",
+  "redundancyControl": {
+    "confirmTime": 5000,
+    "enable": false,
+    "includeAlarmsOnCommonTailNodes": false,
+    "initWaitTime": 30000,
+    "maxWaitTimeFactor": 20,
+    "saTriggerLevel": 2,
+    "severityTriggerLevel": 4,
+    "waitBackoffFactor": 2.0,
+    "waitRandomnessFactor": 1.0,
+    "waitTime": 30000
+  },
+  "routingOptions": {
+    "defaultRouting": 2,
+    "preferReuseMcPath": true
+  },
+  "sips": {
+    "launchBuffer": 0.0,
+    "preBuffer": 0.0
+  },
+  "smpte2110Cfg": {
+    "audio": {
+      "bitDepth": "L24",
+      "frameSize": null,
+      "linkOffset": null,
+      "nChannels": 2,
+      "sampleRate": 48000
+    },
+    "ptpDomain": 0,
+    "rtpPayloadType": 96,
+    "video": {
+      "bitDepth": "10 bit",
+      "colorimetry": "BT709",
+      "exactFramerate": "25",
+      "jpegXsCfg": {
+        "packetMode": 1
+      },
+      "packedMode": "2110GPM",
+      "resolution": "1080i",
+      "sampling": "4:2:2",
+      "tcs": "SDR",
+      "tp": "2110TPNL"
+    }
+  },
+  "srt": {
+    "bufferLatency": 200,
+    "encryptionMode": "Off",
+    "encryptionPassphrase": "",
+    "overheadBandwidth": 7,
+    "srtMode": "srt_push"
+  },
+  "tags": [],
+  "timestamp": 1797272358467,
+  "tsband": 10.0,
+  "ttl": 20,
+  "type": "profile"
+}
