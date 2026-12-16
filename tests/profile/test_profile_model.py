@@ -71,7 +71,7 @@ def test_keeps_fields_unknown_to_the_model() -> None:
 
     assert profile.model_extra is not None
     assert profile.model_extra["srt"]["srtMode"] == "srt_push"
-    assert profile.model_extra["assignedTags"] == ["e02a61b0-ed70-11f1-a1f0-379ff4e8a502"]
+    assert profile.model_extra["assignedTags"] == ["6a1f0c2e-0000-1000-8000-0000000000a1"]
     assert profile.model_extra["maxPathDepth"] == 0
     assert profile.smpte2110Cfg.video.model_extra == {"jpegXsCfg": {"packetMode": 1}}
     assert profile.routingOptions.model_extra == {"defaultRouting": 2}
@@ -267,6 +267,48 @@ def test_untyped_fields_can_still_be_assigned() -> None:
 
     assert _dump(profile)["maxPathDepth"] == 4
     assert _dump(profile)["srt"] == {"srtMode": "srt_push", "bufferLatency": 300}
+
+
+def test_assignment_by_server_key_sets_the_typed_field() -> None:
+    profile = Profile.create("profile-a")
+
+    profile.constraints.qos = "00101000"
+    profile.constraints.vlanPriority = "VI"
+    profile.constraints.vlanSeparation = "Automatic"
+    profile.audioCfg.p1.enable = True
+    profile._id = "6a1f0c2e-24a4-4c30-9d11-000000000002"
+
+    assert profile.constraints.QOS is QOSEnum.AF11_DSCP10_00101000
+    assert profile.constraints.VLANPriority == "VI"
+    assert profile.constraints.VLANSeparation == "Automatic"
+    assert profile.audioCfg.p1.enabled is True
+    assert profile.id == "6a1f0c2e-24a4-4c30-9d11-000000000002"
+    assert profile.constraints.model_extra == {}
+    assert profile.audioCfg.p1.model_extra == {}
+    assert profile.model_dump(mode="json")["constraints"] == {
+        "VLANSeparation": "Automatic",
+        "VLANPriority": "VI",
+        "QOS": "00101000",
+    }
+
+
+def test_assignment_to_an_unknown_name_raises() -> None:
+    profile = Profile.create("profile-a")
+
+    with pytest.raises(ValueError, match='"Profile" object has no field "ttll"'):
+        profile.ttll = 5
+    with pytest.raises(ValueError, match='"Constraints" object has no field "QoS"'):
+        profile.constraints.QoS = "00101000"
+
+    assert "ttll" not in _dump(profile)
+
+
+def test_new_untyped_fields_can_be_passed_when_the_model_is_built() -> None:
+    profile = Profile.model_validate({**_dump(Profile.create("profile-a")), "maxPathDepth": 4})
+
+    profile.maxPathDepth = 5
+
+    assert _dump(profile)["maxPathDepth"] == 5
 
 
 # --- Internal ---

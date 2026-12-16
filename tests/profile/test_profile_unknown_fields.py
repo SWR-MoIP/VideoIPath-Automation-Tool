@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 
 from videoipath_automation_tool.apps.profile.model.profile_model import Profile
-from videoipath_automation_tool.apps.profile.model.profile_unknown_fields import KNOWN_UNTYPED_FIELDS, unknown_fields
 from videoipath_automation_tool.apps.profile.profile_api import ProfileAPI
+from videoipath_automation_tool.apps.profile.unknown_fields import KNOWN_UNTYPED_FIELDS, unknown_fields
 from videoipath_automation_tool.connector.models.response_rest_v2 import ResponseV2Get
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -55,9 +55,21 @@ def test_reading_warns_once_per_new_field(caplog: pytest.LogCaptureFixture) -> N
 
     warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
     assert sorted(warnings) == sorted(
-        f"Profile field '{path}' is not in the model (VideoIPath 2026.4.2); it is kept and sent back unchanged."
+        f"Profile field '{path}' is not in the model (VideoIPath 2026.4.2); it is kept and sent back unchanged. "
+        "A newer videoipath-automation-tool may type it; if not, please open an issue."
         for path in ("newTopLevel", "constraints.newConstraint", "audioCfg.p1.newAudio")
     )
+
+
+def test_failing_version_lookup_does_not_fail_the_read(caplog: pytest.LogCaptureFixture) -> None:
+    connector = _FakeConnectorWithoutVersion(_FakeRest([_with_new_fields(_load("2026.4.2"))]))
+    api = ProfileAPI(vip_connector=connector, logger=logging.getLogger(_LOGGER_NAME))  # type: ignore[arg-type]
+
+    with caplog.at_level(logging.WARNING, logger=_LOGGER_NAME):
+        profiles = api.get_profiles()
+
+    assert profiles is not None and len(profiles) == 1
+    assert all("(VideoIPath unknown version)" in record.getMessage() for record in caplog.records)
 
 
 def test_known_untyped_fields_do_not_warn(caplog: pytest.LogCaptureFixture) -> None:
@@ -99,6 +111,15 @@ class _FakeConnector:
 
     def __init__(self, rest: _FakeRest) -> None:
         self.rest = rest
+
+
+class _FakeConnectorWithoutVersion:
+    def __init__(self, rest: _FakeRest) -> None:
+        self.rest = rest
+
+    @property
+    def videoipath_version(self) -> str:
+        raise Exception("Error while fetching VideoIPath version: connection refused")
 
 
 def _api_returning(items: list[dict[str, Any]]) -> ProfileAPI:

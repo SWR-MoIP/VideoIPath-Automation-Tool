@@ -1,6 +1,7 @@
 from enum import Enum
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from videoipath_automation_tool.utils.cross_app_utils import generate_uuid_4
 
@@ -258,24 +259,24 @@ class ColorimetryEnum(str, Enum):
     BT709 = "BT709"
     BT2020 = "BT2020"
     BT2100 = "BT2100"
-    ST2065_1 = "ST2065-1"  # VideoIPath 2026.4+
-    ST2065_3 = "ST2065-3"  # VideoIPath 2026.4+
-    XYZ = "XYZ"  # VideoIPath 2026.4+
-    UNSPECIFIED = "UNSPECIFIED"  # VideoIPath 2026.4+
+    ST2065_1 = "ST2065-1"  # VideoIPath 2026.4+, server only (not offered by the GUI editor)
+    ST2065_3 = "ST2065-3"  # VideoIPath 2026.4+, server only (not offered by the GUI editor)
+    XYZ = "XYZ"  # VideoIPath 2026.4+, server only (not offered by the GUI editor)
+    UNSPECIFIED = "UNSPECIFIED"  # VideoIPath 2026.4+, server only (not offered by the GUI editor)
     UNDEFINED = "undefined"
 
 
 class ExactFramerateEnum(str, Enum):
-    _23_98 = "24000/1001"  # VideoIPath 2025.4+
+    _23_98 = "24000/1001"  # VideoIPath 2025.4+, server only (not offered by the GUI editor)
     _24000_1001 = "24000/1001"  # noqa: PIE796 - intentional alias of _23_98
     _24 = "24"
     _25 = "25"
     _29_97 = "30000/1001"
     _30000_1001 = "30000/1001"  # noqa: PIE796 - intentional alias of _29_97
     _30 = "30"
-    _47_95 = "48000/1001"  # VideoIPath 2025.4+
+    _47_95 = "48000/1001"  # VideoIPath 2025.4+, server only (not offered by the GUI editor)
     _48000_1001 = "48000/1001"  # noqa: PIE796 - intentional alias of _47_95
-    _48 = "48"  # VideoIPath 2025.4+
+    _48 = "48"  # VideoIPath 2025.4+, server only (not offered by the GUI editor)
     _50 = "50"
     _59_94 = "60000/1001"
     _60000_1001 = "60000/1001"  # noqa: PIE796 - intentional alias of _59_94
@@ -298,8 +299,8 @@ class ResolutionEnum(str, Enum):
     _1080I = "1080i"
     _1080P = "1080p"
     _2160P = "2160p"
-    _1080P_2K = "1080p 2k"  # VideoIPath 2025.4+
-    _2160P_4K = "2160p 4k"  # VideoIPath 2025.4+
+    _1080P_2K = "1080p 2k"  # VideoIPath 2025.4+, server only (not offered by the GUI editor)
+    _2160P_4K = "2160p 4k"  # VideoIPath 2025.4+, server only (not offered by the GUI editor)
     UNDEFINED = "undefined"
 
 
@@ -315,8 +316,8 @@ class TcsEnum(str, Enum):
     PQ = "PQ"
     HLG = "HLG"
     SLOG3 = "SLOG3"
-    LINEAR = "LINEAR"  # VideoIPath 2026.4+
-    UNSPECIFIED = "UNSPECIFIED"  # VideoIPath 2026.4+
+    LINEAR = "LINEAR"  # VideoIPath 2026.4+, server only (not offered by the GUI editor)
+    UNSPECIFIED = "UNSPECIFIED"  # VideoIPath 2026.4+, server only (not offered by the GUI editor)
     UNDEFINED = "undefined"
 
 
@@ -354,9 +355,25 @@ class ProfileBaseModel(BaseModel):
     narrower, but the API stores values outside them, and reading must not fail.
     Assignments are validated too, so ``profile.mpegVideo.videoCodec = "JPEG XS"`` becomes
     ``VideoCodec.JPEG_XS`` and an invalid value fails at the assignment.
+    An assignment by server key (``profile.constraints.qos``) sets the typed field. An assignment
+    to a name that is neither a field nor an untyped field the server returned raises, so a typo
+    is not sent to the server; new untyped fields can be passed when the model is built.
     """
 
     model_config = ConfigDict(extra="allow", validate_by_name=True, validate_by_alias=True, validate_assignment=True)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        fields = type(self).model_fields
+        if name not in fields:
+            aliases = {field.alias: field_name for field_name, field in fields.items() if field.alias}
+            if name in aliases:
+                name = aliases[name]
+            elif not name.startswith("_") and name not in (self.model_extra or {}):
+                raise ValueError(
+                    f'"{type(self).__name__}" object has no field "{name}". '
+                    "New untyped fields can be passed when the model is built, e.g. via model_validate()."
+                )
+        super().__setattr__(name, value)
 
 
 class AlarmOptions(ProfileBaseModel):
@@ -483,7 +500,7 @@ class AudioPair(ProfileBaseModel):
         description="Bitrate (Kbit/s)", default=384
     )  # New GUI-Profile Default: 384
 
-    # The rate per codec is a GUI limit (see profile_gui_limits); the server stores any integer.
+    # The rate per codec is a GUI limit (see gui_limits.py); the server stores any integer.
 
 
 class AudioCfg(ProfileBaseModel):
@@ -499,6 +516,10 @@ class AudioCfg(ProfileBaseModel):
 
 # --- Main Model / Super Profile ---
 class SuperProfile(ProfileBaseModel):
+    # Values as read from the server (API keys), set by the Profile API. The GUI limits are only
+    # checked for values changed since; ``model_copy`` keeps them, so a clone is checked the same way.
+    _read_values: dict[str, Any] | None = PrivateAttr(default=None)
+
     # (GUI HIDDEN)
     timestamp: int = 0
     type: str = "profile"

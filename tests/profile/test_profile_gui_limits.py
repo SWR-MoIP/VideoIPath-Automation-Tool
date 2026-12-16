@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from videoipath_automation_tool.apps.profile.errors import ProfileGuiLimitError
-from videoipath_automation_tool.apps.profile.model.profile_gui_limits import check_gui_limits
+from videoipath_automation_tool.apps.profile.gui_limits import check_gui_limits
 from videoipath_automation_tool.apps.profile.model.profile_model import Profile
+from videoipath_automation_tool.apps.profile.profile_api import ProfileAPI
 from videoipath_automation_tool.apps.profile.profile_app import ProfileApp
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -159,6 +161,84 @@ def test_check_can_be_switched_off() -> None:
     assert api.calls == ["add", "update"]
 
 
+# --- Profiles read from the server: only values changed since the read are checked ---
+
+
+def test_values_stored_outside_the_gui_limits_do_not_block_other_edits(caplog: pytest.LogCaptureFixture) -> None:
+    app, api = _app_with_fake_api()
+    profile = _read_from_server(_with_value(_load("2026.4.2"), "ttl", 300))
+    profile.description = "description-b"
+
+    with caplog.at_level(logging.DEBUG, logger="tests.profile.gui_limits"):
+        app.update_profile(profile)
+
+    assert api.calls == ["update"]
+    assert any("ttl=300" in record.getMessage() for record in caplog.records)
+
+
+def test_changed_values_are_still_checked() -> None:
+    app, api = _app_with_fake_api()
+    profile = _read_from_server(_with_value(_load("2026.4.2"), "ttl", 300))
+    profile.mpegVideo.gopSize = 70000
+
+    with pytest.raises(ProfileGuiLimitError) as error:
+        app.update_profile(profile)
+
+    assert [v.path for v in error.value.violations] == ["mpegVideo.gopSize"]
+    assert api.calls == []
+
+
+def test_a_stored_value_changed_to_another_value_outside_the_limits_is_checked() -> None:
+    profile = _read_from_server(_with_value(_load("2026.4.2"), "ttl", 300))
+    profile.ttl = 301
+
+    assert [v.path for v in check_gui_limits(profile)] == ["ttl"]
+
+
+def test_unchanged_values_can_be_listed() -> None:
+    app, _ = _app_with_fake_api()
+    profile = _read_from_server(_with_value(_load("2026.4.2"), "ttl", 300))
+
+    assert app.check_gui_limits(profile) == []
+    violations = app.check_gui_limits(profile, include_unchanged=True)
+    assert [(v.path, v.unchanged) for v in violations] == [("ttl", True)]
+
+
+def test_audio_rate_is_checked_when_only_the_codec_changes() -> None:
+    profile = _read_from_server(_load("2026.4.2"))
+    profile.audioCfg.p3.codec = "SMPTE 302M"
+
+    assert [v.path for v in check_gui_limits(profile)] == ["audioCfg.p3.rate"]
+
+
+def test_srt_passphrase_is_checked_when_only_the_encryption_mode_changes() -> None:
+    raw = _load("2026.4.2")
+    raw["srt"].update(encryptionMode="Off", encryptionPassphrase="012345678")
+    profile = _read_from_server(raw)
+    profile.srt = {**profile.srt, "encryptionMode": "AES128"}
+
+    assert [v.path for v in check_gui_limits(profile)] == ["srt.encryptionPassphrase"]
+
+
+def test_clone_of_a_read_profile_is_checked_only_for_changed_values() -> None:
+    app, api = _app_with_fake_api()
+    source = _read_from_server(_with_value(_load("2026.4.2"), "ttl", 300))
+
+    clone = app.clone_profile(source)
+    app.add_profile(clone)
+    clone.packets = 9
+
+    with pytest.raises(ProfileGuiLimitError):
+        app.add_profile(clone)
+    assert api.calls == ["add"]
+
+
+def test_profile_not_read_from_the_server_is_checked_in_full() -> None:
+    profile = Profile.model_validate(_with_value(_load("2026.4.2"), "ttl", 300))
+
+    assert [(v.path, v.unchanged) for v in check_gui_limits(profile)] == [("ttl", False)]
+
+
 # --- Internal ---
 
 
@@ -176,10 +256,17 @@ class _FakeProfileAPI:
 
 
 def _app_with_fake_api() -> tuple[ProfileApp, _FakeProfileAPI]:
-    app = ProfileApp(vip_connector=None)  # type: ignore[arg-type]  # no request leaves the fake API
+    logger = logging.getLogger("tests.profile.gui_limits")
+    app = ProfileApp(vip_connector=None, logger=logger)  # type: ignore[arg-type]  # no request leaves the fake API
     api = _FakeProfileAPI()
     app._profile_api = api  # type: ignore[assignment]
     return app, api
+
+
+def _read_from_server(raw: dict[str, Any]) -> Profile:
+    """Build the profile the way the Profile API does when it reads one."""
+    api = ProfileAPI(vip_connector=None, logger=logging.getLogger("tests.profile.gui_limits"))  # type: ignore[arg-type]
+    return api._to_profile(raw)
 
 
 def _load(version: str) -> dict[str, Any]:

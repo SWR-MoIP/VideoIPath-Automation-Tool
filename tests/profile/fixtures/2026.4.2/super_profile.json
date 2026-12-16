@@ -1,7 +1,7 @@
 {
-  "_id": "e23d6aeb-3a9d-44d6-8b55-ada91761594a",
-  "_rev": "1-1797273854715",
-  "_vid": "e23d6aeb-3a9d-44d6-8b55-ada91761594a",
+  "_id": "6a1f0c2e-26a4-4c02-9d11-000000002026",
+  "_rev": "1-1700000000000",
+  "_vid": "6a1f0c2e-26a4-4c02-9d11-000000002026",
   "active": true,
   "alarmGroupTemplate": null,
   "alarmOptions": {
@@ -13,7 +13,7 @@
   },
   "alarmTemplate": null,
   "assignedTags": [
-    "e02a61b0-ed70-11f1-a1f0-379ff4e8a502"
+    "6a1f0c2e-0000-1000-8000-0000000000a1"
   ],
   "audioCfg": {
     "p1": {

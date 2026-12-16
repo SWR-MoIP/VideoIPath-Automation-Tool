@@ -3,7 +3,13 @@
 The ``Profile`` model accepts every value the server stores, so reading never fails. The server
 also stores values the GUI does not allow (e.g. ``ttl`` 300 or ``videoDepth`` "12 bit" via the API).
 These limits are checked before a profile is written, so the library only writes what the GUI
-profile editor would write. The limits are the same in all three versions.
+profile editor would write. A profile read from the server is only checked for values changed
+since it was read: the values it was read with are already stored, and writing them back changes
+nothing.
+
+The limits are the same in all three versions, except that the video codec ``JPEG XS`` exists
+from VideoIPath 2025.4 on (2024.4 refuses it with ``400``). Newer enum values such as the
+frame rate ``48`` or the colorimetry ``XYZ`` are stored by the server but not offered by the GUI.
 """
 
 from __future__ import annotations
@@ -30,22 +36,30 @@ class ProfileGuiLimitViolation(BaseModel):
     path: str
     value: Any
     rule: str
+    unchanged: bool = False
+    """The value is unchanged since the profile was read from the server."""
 
     def __str__(self) -> str:
         return f"{self.path}={self.value!r}: {self.rule}"
 
 
-def check_gui_limits(profile: SuperProfile) -> list[ProfileGuiLimitViolation]:
-    """Return every value of ``profile`` that the GUI profile editor would not accept.
+def check_gui_limits(profile: SuperProfile, *, include_unchanged: bool = False) -> list[ProfileGuiLimitViolation]:
+    """Return the values of ``profile`` that the GUI profile editor would not accept.
 
     Values are checked as they are sent to the server (API keys, e.g. ``constraints.qos``).
     Fields the GUI does not show (unknown to the model, e.g. from newer versions) are not checked.
+    For a profile read from the server (or a clone of one), values unchanged since the read are
+    left out unless ``include_unchanged`` is True; they are then marked ``unchanged``.
     """
     data = profile.model_dump(mode="json", by_alias=True)
+    read = profile._read_values
     violations: list[ProfileGuiLimitViolation] = []
 
-    def add(path: str, value: Any, rule: str) -> None:
-        violations.append(ProfileGuiLimitViolation(path=path, value=value, rule=rule))
+    def add(path: str, value: Any, rule: str, inputs: tuple[str, ...] = ()) -> None:
+        # ``inputs``: the API paths the rule depends on (default: ``path``).
+        unchanged = read is not None and all(_get(read, key) == _get(data, key) for key in inputs or (path,))
+        if include_unchanged or not unchanged:
+            violations.append(ProfileGuiLimitViolation(path=path, value=value, rule=rule, unchanged=unchanged))
 
     if not data.get("name"):
         add("name", data.get("name"), "must not be empty")
@@ -69,7 +83,12 @@ def check_gui_limits(profile: SuperProfile) -> list[ProfileGuiLimitViolation]:
     if isinstance(srt, dict):
         passphrase = srt.get("encryptionPassphrase") or ""
         if srt.get("encryptionMode", "Off") != "Off" and len(passphrase) < 10:
-            add("srt.encryptionPassphrase", "<hidden>", "at least 10 characters when encryption is on")
+            add(
+                "srt.encryptionPassphrase",
+                "<hidden>",
+                "at least 10 characters when encryption is on",
+                inputs=("srt.encryptionMode", "srt.encryptionPassphrase"),
+            )
 
     for path, allowed in OPTIONS.items():
         value = _get(data, path)
@@ -80,12 +99,14 @@ def check_gui_limits(profile: SuperProfile) -> list[ProfileGuiLimitViolation]:
         if not isinstance(cfg, dict):
             continue
         rate, codec = cfg.get("rate"), cfg.get("codec")
+        rate_path, codec_path = f"audioCfg.{pair}.rate", f"audioCfg.{pair}.codec"
         if not _in_range(rate, 16, 640):
-            add(f"audioCfg.{pair}.rate", rate, _range_text(16, 640))
+            add(rate_path, rate, _range_text(16, 640))
         elif codec in AUDIO_RATES and rate not in AUDIO_RATES[codec]:
-            add(f"audioCfg.{pair}.rate", rate, f"one of {sorted(AUDIO_RATES[codec])} for codec {codec!r}")
+            rule = f"one of {sorted(AUDIO_RATES[codec])} for codec {codec!r}"
+            add(rate_path, rate, rule, inputs=(rate_path, codec_path))
         if codec not in AUDIO_CODECS:
-            add(f"audioCfg.{pair}.codec", codec, f"one of {sorted(AUDIO_CODECS)}")
+            add(codec_path, codec, f"one of {sorted(AUDIO_CODECS)}")
 
     return violations
 

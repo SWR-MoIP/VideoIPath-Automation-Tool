@@ -6,7 +6,7 @@ from deepdiff.diff import DeepDiff
 
 from videoipath_automation_tool.apps.preferences.model import *
 from videoipath_automation_tool.apps.profile.model.profile_model import Profile, SuperProfile
-from videoipath_automation_tool.apps.profile.model.profile_unknown_fields import KNOWN_UNTYPED_FIELDS, unknown_fields
+from videoipath_automation_tool.apps.profile.unknown_fields import KNOWN_UNTYPED_FIELDS, unknown_fields
 from videoipath_automation_tool.connector.models.request_rest_v2 import RequestV2Patch
 from videoipath_automation_tool.connector.models.response_rest_v2 import ResponseV2Get
 from videoipath_automation_tool.connector.vip_connector import VideoIPathConnector
@@ -341,8 +341,13 @@ class ProfileAPI:
     # --- Internal ---
 
     def _to_profile(self, data: dict) -> Profile:
-        """Validate a profile from the API and report fields the model does not type (once per field)."""
+        """Validate a profile from the API and report fields the model does not type (once per field).
+
+        The profile keeps the values it was read with, so the GUI limits are only checked for values
+        changed before it is written.
+        """
         profile = Profile.model_validate(data)
+        profile._read_values = profile.model_dump(mode="json", by_alias=True)
         for path in unknown_fields(profile):
             if path in self._reported_fields:
                 continue
@@ -352,9 +357,16 @@ class ProfileAPI:
                     f"Profile field '{path}' is not typed in the model; it is kept and sent back unchanged."
                 )
             else:
-                version = getattr(self.vip_connector, "videoipath_version", "") or "unknown version"
                 self._logger.warning(
-                    f"Profile field '{path}' is not in the model (VideoIPath {version}); "
-                    "it is kept and sent back unchanged."
+                    f"Profile field '{path}' is not in the model (VideoIPath {self._server_version()}); "
+                    "it is kept and sent back unchanged. A newer videoipath-automation-tool may type it; "
+                    "if not, please open an issue."
                 )
         return profile
+
+    def _server_version(self) -> str:
+        """The server version for log messages; never raises (the first access sends a request)."""
+        try:
+            return self.vip_connector.videoipath_version or "unknown version"
+        except Exception:
+            return "unknown version"

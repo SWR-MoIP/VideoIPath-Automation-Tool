@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from videoipath_automation_tool.apps.profile.model.profile_gui_limits import ProfileGuiLimitViolation
+    from videoipath_automation_tool.apps.profile.gui_limits import ProfileGuiLimitViolation
 
 
 class ProfileError(Exception):
