@@ -1,7 +1,13 @@
 from typing import ClassVar, Literal
 
+from videoipath_automation_tool.connector.errors import ApiResponseError
 from videoipath_automation_tool.connector.models.request_rest_v2 import RequestV2Patch, RequestV2Post
-from videoipath_automation_tool.connector.models.response_rest_v2 import ResponseV2Get, ResponseV2Patch, ResponseV2Post
+from videoipath_automation_tool.connector.models.response_rest_v2 import (
+    ResponseHeaderV2,
+    ResponseV2Get,
+    ResponseV2Patch,
+    ResponseV2Post,
+)
 from videoipath_automation_tool.connector.vip_base_connector import VideoIPathBaseConnector
 
 
@@ -17,6 +23,7 @@ class VideoIPathRestConnector(VideoIPathBaseConnector):
                 "/rest/v2/actions/status/collector/",
                 "/rest/v2/actions/status/network/",
                 "/rest/v2/actions/status/tags/",
+                "/rest/v2/actions/userman/",
             },
             "EXACT_MATCHES": {"/rest/v2/actions/status/pathman/validateTopologyUpdate"},
         },
@@ -84,7 +91,7 @@ class VideoIPathRestConnector(VideoIPathBaseConnector):
         response_object = ResponseV2Get.model_validate(response.json())
 
         if response_object.header.code != "OK":
-            raise Exception(f"Error in API response: {response_object.header.code}, {response_object.header.msg}")
+            raise _response_error(url_path, response_object.header)
 
         if auth_check:
             if not response_object.header.auth:
@@ -148,7 +155,7 @@ class VideoIPathRestConnector(VideoIPathBaseConnector):
         response_object = ResponseV2Patch.model_validate(response.json())
 
         if response_object.header.code != "OK":
-            raise Exception(f"Error in API response: {response_object.header.code}, {response_object.header.msg}")
+            raise _response_error(url_path, response_object.header)
 
         if auth_check:
             if not response_object.header.auth:
@@ -211,7 +218,7 @@ class VideoIPathRestConnector(VideoIPathBaseConnector):
         response_object = ResponseV2Post.model_validate(response.json())
 
         if response_object.header.code != "OK":
-            raise Exception(f"Error in API response: {response_object.header.code}, {response_object.header.msg}")
+            raise _response_error(url_path, response_object.header)
 
         if auth_check:
             if not response_object.header.auth:
@@ -240,7 +247,7 @@ class VideoIPathRestConnector(VideoIPathBaseConnector):
         try:
             response = self.get(url, auth_check=False)
             return response and hasattr(response, "header") and response.header.code == "OK"
-        except Exception as error:
+        except Exception as error:  # a connection probe reports failure instead of raising
             self._logger.error(f"Error while verifying connection to VideoIPath: {error}")
             return False
 
@@ -311,10 +318,13 @@ class VideoIPathRestConnector(VideoIPathBaseConnector):
             valid_methods = ", ".join(self.ALLOWED_URLS.keys())
             error_message = f"Invalid method for VideoIPath REST API: '{http_method}'. Valid methods: {valid_methods}."
             raise ValueError(error_message)
-
         if not (url_path in allowed_exact_matches or any(url_path.startswith(prefix) for prefix in allowed_prefixes)):
             error_message = (
                 f"Invalid URL path '{url_path}'. Allowed exact matches: {allowed_exact_matches}, "
                 f"allowed prefixes: {', '.join(allowed_prefixes)}"
             )
             raise ValueError(error_message)
+
+
+def _response_error(path: str, header: ResponseHeaderV2) -> ApiResponseError:
+    return ApiResponseError(path, header.code, header.msg, header.errorDetails)

@@ -5,7 +5,10 @@ from collections.abc import Callable
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, field_validator
+
+from videoipath_automation_tool.utils.cross_app_models import ApiBaseModel, FrozenModel, InternalModel
+from videoipath_automation_tool.utils.cross_app_utils import format_repr
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.snapshot import InspectSnapshot
@@ -115,32 +118,16 @@ InspectCodecFormat = Literal["Video", "Audio", "ASI", "Ancillary"]
 InspectMapCType = Literal["Topology", "Geo"]
 
 
-def format_repr(obj: object, /, **fields: Any) -> str:
-    """Concise ``ClassName(k=v, ...)`` repr. Callable values are evaluated defensively
-    (skipped on error); None values are omitted. Never raises."""
-    parts: list[str] = []
-    for key, value in fields.items():
-        if callable(value):
-            try:
-                value = value()
-            except Exception:
-                continue
-        if value is None:
-            continue
-        parts.append(f"{key}={value!r}")
-    return f"{type(obj).__name__}({', '.join(parts)})"
+class InspectApiBaseModel(ApiBaseModel):
+    """Base for Inspect wire models."""
 
 
-class InspectApiBaseModel(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, validate_assignment=True, extra="allow")
+class InspectInternalModel(InternalModel):
+    """Base for mutable Inspect in-memory objects."""
 
 
-class InspectInternalModel(BaseModel):
-    model_config = ConfigDict(validate_assignment=True, arbitrary_types_allowed=True)
-
-
-class InspectFrozenModel(InspectInternalModel):
-    model_config = ConfigDict(frozen=True, slots=True, validate_assignment=True, arbitrary_types_allowed=True)
+class InspectFrozenModel(FrozenModel):
+    """Base for immutable Inspect in-memory objects."""
 
 
 class InspectEditableModel(InspectInternalModel, ABC):
