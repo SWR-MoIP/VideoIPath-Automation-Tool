@@ -31,11 +31,11 @@ from pathlib import Path
 
 import pytest
 
-from videoipath_automation_tool.apps.inspect.app.app import _parse_version
 from videoipath_automation_tool.apps.videoipath_app import VideoIPathApp
+from videoipath_automation_tool.utils.cross_app_utils import parse_videoipath_version
 from vipat_cli_scripts.project_env import load_project_env
 
-from .helpers import TopologyBuilder, sweep_e2e_namespace
+from .helpers import TopologyBuilder, create_mock_device, sweep_e2e_namespace, unique_label
 
 load_project_env()
 
@@ -52,7 +52,7 @@ def _e2e_enabled() -> bool:
 
 
 def _server_major(app: VideoIPathApp) -> int | None:
-    parsed = _parse_version(app._videoipath_connector.videoipath_version)
+    parsed = parse_videoipath_version(app._videoipath_connector.videoipath_version)
     return parsed[0] if parsed is not None else None
 
 
@@ -116,6 +116,12 @@ def topology_builder(
     """A per-test topology factory with a unique map origin (session sweep cleans ``E2E-`` artifacts)."""
     x, y = next(e2e_map_origins)
     return TopologyBuilder(app, e2e_addresses, x=x, y=y)
+
+
+@pytest.fixture
+def inventory_device(app: VideoIPathApp, e2e_addresses: Iterator[str]) -> str:
+    """One ``E2E-`` mock device in the inventory only (no topology, so it works on every version, 2024 too)."""
+    return create_mock_device(app, label=unique_label("INV"), address=next(e2e_addresses), ports=2)
 
 
 # --- Sequential suite support (``@pytest.mark.incremental``) ---

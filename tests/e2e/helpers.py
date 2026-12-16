@@ -14,6 +14,7 @@ connect ports).
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any, Self
 from uuid import uuid4
@@ -282,7 +283,7 @@ def sweep_e2e_namespace(app: VideoIPathApp) -> None:
 
     Covers devices (in both the inventory and the topology graph, catching orphans from an aborted
     run as well as an intentionally persisted build), plus ``E2E-`` profiles, security domains,
-    multicast pools, and the e2e catalog tags.
+    multicast pools, UAC users / roles / permission templates, and the e2e catalog tags.
     """
     delete_test_tag(app)
     delete_module_test_tag(app)
@@ -296,6 +297,7 @@ def sweep_e2e_namespace(app: VideoIPathApp) -> None:
     _sweep_profiles(app)
     _sweep_domains(app)
     _sweep_multicast_pools(app)
+    _sweep_uac(app)
 
 
 def _sweep_profiles(app: VideoIPathApp) -> None:
@@ -309,10 +311,14 @@ def _sweep_profiles(app: VideoIPathApp) -> None:
 
 
 def _sweep_domains(app: VideoIPathApp) -> None:
+    # SecurityApp works on every supported version; on 2025+ it is deprecated in favour of UAC.
     try:
-        for domain in app.security.domains.get_all_domains():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            security = app.security
+        for domain in security.domains.get_all_domains():
             if (domain.name or "").startswith(E2E_PREFIX):
-                app.security.domains.remove_domain(domain)
+                security.domains.remove_domain(domain)
     except Exception:  # best-effort cleanup
         pass
 
@@ -323,6 +329,27 @@ def _sweep_multicast_pools(app: VideoIPathApp) -> None:
         e2e_pools = [name for name in pools.available_ranges if name.startswith(E2E_PREFIX)]
         if e2e_pools:
             app.preferences.system_configuration.allocation_pools.remove_multicast_range(e2e_pools)
+    except Exception:  # best-effort cleanup
+        pass
+
+
+def _sweep_uac(app: VideoIPathApp) -> None:
+    try:
+        uac = app.preferences.uac
+        uac.refresh(discard_pending=True)
+        with uac.transaction() as transaction:
+            for user in uac.users:
+                if user.name.startswith(E2E_PREFIX):
+                    transaction.delete_user(user)
+            # Templates before roles: an E2E template may reference an E2E role.
+            for template in uac.permission_templates:
+                if template.name.startswith(E2E_PREFIX):
+                    transaction.delete_permission_template(template)
+            for role in uac.roles:
+                if role.name.startswith(E2E_PREFIX):
+                    transaction.delete_role(role)
+            if len(transaction):
+                transaction.commit(check_conflicts=False)
     except Exception:  # best-effort cleanup
         pass
 
@@ -521,7 +548,10 @@ def _raw_request(app: VideoIPathApp, method: str, path: str, body: dict[str, Any
 
 
 def _tag_trees(app: VideoIPathApp) -> list[dict[str, Any]]:
-    trees = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tagTrees/**")
+    try:
+        trees = app._videoipath_connector.rest.get("/rest/v2/data/config/tags/tagTrees/**")
+    except ValueError:  # no tag trees on this version: 2024 has no tags config, 2026 no tagTrees
+        return []
     return trees.data["config"]["tags"]["tagTrees"].get("_items", [])
 
 

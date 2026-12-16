@@ -9,9 +9,14 @@ single device's domain memberships with a read → compare → write-only-on-cha
 
 This mirrors how an external source of truth (e.g. site/tenant data) drives domain management.
 
+Domains and resources are part of Settings > User and Access Control, so this example uses
+``app.preferences.uac``. It works on VideoIPath 2024 too, where the UI still has a separate Security
+app; the equivalent ``app.security.domains`` / ``app.security.resources`` methods stay available there
+(deprecated on 2025+; see docs/architecture/uac-transactions.md for the mapping).
+
 Prerequisites
 -------------
-- A reachable VideoIPath server and credentials with security-administration access.
+- A reachable VideoIPath server (2024 or later) and credentials with security-administration access.
 - A device named ``device-a`` in the inventory.
 
 Related examples
@@ -38,43 +43,38 @@ DESIRED_DOMAINS = {
 def main() -> None:
     # --- 1. Connect -----------------------------------------------------------
     app = VideoIPathApp(server_address=SERVER_ADDRESS, username=USERNAME, password=PASSWORD, use_https=False)
+    uac = app.preferences.uac
 
-    # --- 2. Reconcile the set of domains --------------------------------------
-    existing = set(app.security.domains.list_domain_names())
+    # --- 2. Reconcile the set of domains in one commit ------------------------
+    existing = {domain.name: domain for domain in uac.domains}
 
-    # Create missing domains.
-    for name, description in DESIRED_DOMAINS.items():
-        if name not in existing:
-            app.security.domains.create_domain(name=name, description=description)
-            print("Created domain", name)
-            # > Created domain site-a
+    with uac.transaction() as transaction:
+        for name, description in DESIRED_DOMAINS.items():
+            domain = existing.get(name)
+            if domain is None:
+                transaction.create_domain(name, description=description)
+            elif domain.description != description:
+                transaction.update_domain(domain, description=description)
 
-    # Update descriptions that drifted.
-    for name, description in DESIRED_DOMAINS.items():
-        if name in existing:
-            domain = app.security.domains.get_domain_by_name(domain_name=name)
-            if domain.description != description:
-                domain.description = description
-                app.security.domains.update_domain(domain)
-                print("Updated domain", name)
+        # Remove stale domains (never the protected one).
+        for name in set(existing) - set(DESIRED_DOMAINS) - {PROTECTED_DOMAIN}:
+            transaction.delete_domain(existing[name])
 
-    # Remove stale domains (never the protected one).
-    for name in existing - set(DESIRED_DOMAINS) - {PROTECTED_DOMAIN}:
-        app.security.domains.remove_domain(app.security.domains.get_domain_by_name(domain_name=name))
-        print("Removed domain", name)
+        if len(transaction):
+            result = transaction.commit()  # raises UacCommitError if some operations failed
+            print(result)
+            # > UacCommitResult(applied=3)
 
     # --- 3. Reconcile one device's domain memberships -------------------------
     device_id = app.inventory.find_device_id_by_label("device-a", label_search_mode="user_defined_label_only")
     assert isinstance(device_id, str)
 
-    memberships = app.security.resources.get_device_memberships(device_id=device_id)
-    current = set(app.security.resources.convert_domain_ids_to_names(memberships.domains))
-    desired = {"site-a"}
+    resource = uac.get_resource("device", device_id)  # domains == [] if it has no memberships yet
+    desired = ["site-a"]
 
-    if current != desired:
-        memberships.domains = app.security.resources.convert_domain_names_to_ids(sorted(desired))
-        app.security.resources.update_memberships(memberships=memberships)
-        print(f"Set {device_id} memberships to {sorted(desired)}")
+    if sorted(resource.domain_names) != desired:
+        uac.set_resource_domains(resource, desired)  # names, ids or UacDomain objects
+        print(f"Set {device_id} memberships to {desired}")
         # > Set device34 memberships to ['site-a']
     else:
         print("Memberships already correct.")

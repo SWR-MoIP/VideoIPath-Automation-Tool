@@ -18,21 +18,19 @@ projections here are deliberately trimmed to stay well within the URI limit.
 
 from __future__ import annotations
 
-import urllib.parse
-
 from videoipath_automation_tool.apps.inspect.errors import InspectQueryTooLongError
+from videoipath_automation_tool.utils.cross_app_utils import MAX_QUERY_LENGTH, encode_req_path
 
 # Base for all collector data reads.
 _DATA = "/rest/v2/data"
 
-# Conservative URI length ceiling (path only). Verified queries are ~200-370 chars;
-# the full UI projection (thousands of chars) triggers HTTP 414 behind the proxy.
-MAX_QUERY_LENGTH = 4000
+# MAX_QUERY_LENGTH (shared URI length ceiling) is re-exported here. Verified Inspect queries are
+# ~200-370 chars; the full UI projection (thousands of chars) triggers HTTP 414 behind the proxy.
 
 
 def encode(path: str) -> str:
     """Percent-encode a collector query path, preserving projection-grammar characters."""
-    return urllib.parse.quote(path, safe=_SAFE)
+    return encode_req_path(path)
 
 
 def device_skeleton() -> str:
@@ -103,10 +101,6 @@ def config_factory_labels(*element_ids: str) -> str:
 
 
 # --- Internal ---
-
-# Characters that are meaningful in the projection grammar and must survive encoding.
-# Everything else (spaces, double quotes, ...) is percent-encoded.
-_SAFE = "/*,'=()"
 
 # Device skeleton: identity + descriptor + meta (incl. coordinates) + status + syncSeverity
 # + tags, with the module sub-tree suppressed ("_noId"). ~200 char URL, ~30 KB / 30 devices.

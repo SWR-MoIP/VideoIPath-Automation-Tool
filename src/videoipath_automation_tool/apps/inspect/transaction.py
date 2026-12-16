@@ -71,6 +71,7 @@ from videoipath_automation_tool.apps.inspect.model.update_topology import (
     InspectApiUpdateTopologyData,
     InspectApiUpdateTopologyResponse,
 )
+from videoipath_automation_tool.utils.cross_app_utils import field_diffs
 
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.api import InspectAPI
@@ -781,7 +782,7 @@ class InspectTransaction:
                 continue
             server_dump = server_form.model_dump(mode="json")
             if server_dump != entry.baseline_dump:
-                diffs = _field_diffs(entry.baseline_dump, server_dump)
+                diffs = field_diffs(entry.baseline_dump, server_dump)
                 conflicts.append(InspectConflict(entry.entity_id, entry.kind, diffs))
         if conflicts:
             raise InspectCommitConflictError(conflicts)
@@ -1196,16 +1197,6 @@ def _set_path_child(obj: Any, name: str, value: Any) -> None:
 
 def _checkable(entry: _Staged) -> bool:
     return not entry.remove and not entry.is_new and entry.baseline_dump is not None
-
-
-def _field_diffs(baseline: dict[str, Any], current: dict[str, Any]) -> dict[str, tuple[object, object]]:
-    diffs: dict[str, tuple[object, object]] = {}
-    for key in set(baseline) | set(current):
-        before = baseline.get(key)
-        after = current.get(key)
-        if before != after:
-            diffs[key] = (before, after)
-    return diffs
 
 
 def _pair_ids_for_edge(edge_id: str) -> tuple[str, ...]:

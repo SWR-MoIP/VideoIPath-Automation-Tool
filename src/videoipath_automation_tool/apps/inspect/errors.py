@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from videoipath_automation_tool.utils.cross_app_errors import CommitConflict, CommitConflictError
+
 if TYPE_CHECKING:
     from videoipath_automation_tool.apps.inspect.model.update_topology import (
         InspectApiUpdateTopologyResponse,
@@ -63,17 +65,8 @@ class InspectCommitError(InspectError):
         super().__init__(f"Inspect commit failed: {detail}")
 
 
-class InspectConflict:
+class InspectConflict(CommitConflict):
     """One entity whose server state changed between staging and commit."""
-
-    def __init__(self, entity_id: str, kind: str, field_diffs: dict[str, tuple[object, object]]) -> None:
-        self.entity_id = entity_id
-        self.kind = kind
-        # field -> (staged_baseline_value, current_server_value)
-        self.field_diffs = field_diffs
-
-    def __repr__(self) -> str:
-        return f"InspectConflict(entity_id={self.entity_id!r}, kind={self.kind!r}, fields={list(self.field_diffs)})"
 
 
 class InspectUnsupportedFieldError(InspectError, ValueError):
@@ -117,7 +110,7 @@ class InspectPendingEditsError(InspectError):
         )
 
 
-class InspectCommitConflictError(InspectError):
+class InspectCommitConflictError(CommitConflictError, InspectError):
     """A concurrent modification was detected before the commit was sent; nothing was written.
 
     The commit is aborted as a whole (matching the server's all-or-nothing apply). Callers can
@@ -125,13 +118,7 @@ class InspectCommitConflictError(InspectError):
     re-commit with ``check_conflicts=False`` to force last-writer-wins.
     """
 
-    def __init__(self, conflicts: list[InspectConflict]) -> None:
-        self.conflicts = conflicts
-        ids = ", ".join(c.entity_id for c in conflicts)
-        super().__init__(
-            f"Concurrent modification detected for {len(conflicts)} entity(ies) [{ids}]; commit aborted. "
-            f"Rebase the transaction or commit with check_conflicts=False to override."
-        )
+    conflicts: list[InspectConflict]
 
 
 __all__ = [

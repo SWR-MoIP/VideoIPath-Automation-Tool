@@ -80,7 +80,7 @@ Each scenario is implemented twice — once with the modern **Inspect** app, onc
 ### 05 — Administration
 
 - [01_security_domains_and_memberships.py](05_administration/01_security_domains_and_memberships.py) —
-  reconcile security domains and a device's domain memberships.
+  reconcile security domains and a device's domain memberships (UAC; `app.security` on VideoIPath 2024).
 - [02_profiles.py](05_administration/02_profiles.py) — list, create, clone, and remove profiles.
 - [03_multicast_pools.py](05_administration/03_multicast_pools.py) — read, create, extend, and remove
   multicast allocation pools.
