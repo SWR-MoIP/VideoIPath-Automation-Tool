@@ -5,12 +5,12 @@ from pydantic import BaseModel, Field
 
 # Notes:
 # - The name of the custom settings model follows the naming convention: CustomSettings_<driver_organization>_<driver_name>_<driver_version> => "." and "-" are replaced by "_"!
-# - Schema 2024.4.30.json is used as reference to define the custom settings model!
+# - Schema 2025.4.30.json is used as reference to define the custom settings model!
 # - The "driver_id" attribute is necessary for the discriminator, which is used to determine the correct model for the custom settings in DeviceConfiguration!
 # - The "alias" attribute is used to map the attribute to the correct key (with driver organization & name) in the JSON payload for the API!
 # - "DriverLiteral" is used to provide a list of all possible drivers in the IDEs IntelliSense!
 
-SELECTED_SCHEMA_VERSION = "2024.4.30"
+SELECTED_SCHEMA_VERSION = "2025.4.30"
 AVAILABLE_SCHEMA_VERSIONS = [
     "2023.4.2",
     "2023.4.35",
@@ -29,12 +29,23 @@ AVAILABLE_SCHEMA_VERSIONS = [
     "2025.3.2",
     "2025.4.3",
     "2025.4.27",
+    "2025.4.30",
     "2026.2.0",
     "2026.3.0",
 ]
 
 
 class DriverCustomSettings(ABC, BaseModel, validate_assignment=True): ...
+
+
+class CustomSettings_com_dante_DDM_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.dante.DDM-0.1.0"] = "com.dante.DDM-0.1.0"
+
+    api_token: str = Field(default="", alias="com.dante.DDM.api_token")
+    """
+API Token\n
+Needs to be provided\n
+	"""
 
 
 class CustomSettings_com_nevion_NMOS_0_1_0(DriverCustomSettings):
@@ -180,6 +191,11 @@ class CustomSettings_com_nevion_altum_xavic_encoder_0_1_0(DriverCustomSettings):
 class CustomSettings_com_nevion_amagi_cloudport_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.amagi_cloudport-0.1.0"] = "com.nevion.amagi_cloudport-0.1.0"
 
+    cache_timeout: int = Field(default=20, alias="com.nevion.amagi_cloudport.cache_timeout")
+    """
+Cache timeout (seconds)\n
+	"""
+
     port: int = Field(default=4999, ge=0, le=65535, alias="com.nevion.amagi_cloudport.port")
     """
 Port\n
@@ -210,15 +226,49 @@ LAN/WAN module association map\n
 	"""
 
 
-class CustomSettings_com_nevion_appeartv_x_platform_legacy_0_1_0(DriverCustomSettings):
-    driver_id: Literal["com.nevion.appeartv_x_platform_legacy-0.1.0"] = "com.nevion.appeartv_x_platform_legacy-0.1.0"
+class CustomSettings_com_nevion_appeartv_x_platform_legacy_0_2_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.appeartv_x_platform_legacy-0.2.0"] = "com.nevion.appeartv_x_platform_legacy-0.2.0"
+
+    coder_ip_mapping: str = Field(default="", alias="com.nevion.appeartv_x_platform_legacy.coder_ip_mapping")
+    """
+Coder-IP mapping\n
+Coder module - IP module association map\n
+	"""
+
+    lan_wan_mapping: str = Field(default="", alias="com.nevion.appeartv_x_platform_legacy.lan_wan_mapping")
+    """
+LAN-WAN mapping\n
+LAN/WAN module association map\n
+	"""
 
 
 class CustomSettings_com_nevion_appeartv_x_platform_static_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.appeartv_x_platform_static-0.1.0"] = "com.nevion.appeartv_x_platform_static-0.1.0"
 
+    control_linked_elements: bool = Field(
+        default=False, alias="com.nevion.appeartv_x_platform_static.control_linked_elements"
+    )
+    """
+Control Linked Elements\n
+Control encoder/decoders/etc linked to IP inputs/outputs.\n
+	"""
+
     implicit_interface_selection: bool = Field(
         default=False, alias="com.nevion.appeartv_x_platform_static.implicit_interface_selection"
+    )
+    """
+Implicit Interface Selection\n
+Select vlan subinterfaces based on vlan in port configuration.\n
+	"""
+
+
+class CustomSettings_com_nevion_appeartv_x_platform_static_legacy_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.appeartv_x_platform_static_legacy-0.1.0"] = (
+        "com.nevion.appeartv_x_platform_static_legacy-0.1.0"
+    )
+
+    implicit_interface_selection: bool = Field(
+        default=False, alias="com.nevion.appeartv_x_platform_static_legacy.implicit_interface_selection"
     )
     """
 Implicit Interface Selection\n
@@ -335,6 +385,47 @@ Number of outputs per MediaConnect flow\n
 
 class CustomSettings_com_nevion_blade_runner_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.blade_runner-0.1.0"] = "com.nevion.blade_runner-0.1.0"
+
+    enable_status: bool = Field(default=False, alias="com.nevion.blade_runner.enable_status")
+    """
+Enable status polling for supported Blade runner versions\n
+	"""
+
+    matrix: str = Field(default="", alias="com.nevion.blade_runner.matrix")
+    """
+AudioShuffler Matrix JSON\n
+Example: {\n
+  "audioShuffler": {\n
+    "0": {\n
+      "label": "Shuffler 1",\n
+      "maxOutputChannels": 16,\n
+      "rtpInputs": {\n
+        "0": [\n
+          1,\n
+          2\n
+        ]\n
+      }\n
+    }\n
+  }\n
+}\n
+	"""
+
+    rtp_receivers: str = Field(default="", alias="com.nevion.blade_runner.rtp_receivers")
+    """
+RTP Receivers JSON\n
+Example:{\n
+  "rtpInput": {\n
+    "0": {\n
+      "label": "Input 1",\n
+      "maxChannel": 16,\n
+      "channelLabel": [\n
+        "ex1",\n
+        "ex2"\n
+      ]\n
+    }\n
+  }\n
+}\n
+	"""
 
 
 class CustomSettings_com_nevion_cisco_7600_series_0_1_0(DriverCustomSettings):
@@ -503,6 +594,69 @@ Tracing (logging intensive)\n
 	"""
 
 
+class CustomSettings_com_nevion_dhd_xc3core_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.dhd_xc3core-0.1.0"] = "com.nevion.dhd_xc3core-0.1.0"
+
+    gpi_range: str = Field(default="", alias="com.nevion.dhd_xc3core.gpi_range")
+    """
+GPI Range\n
+GPI as ranges or values, e.g., start-end,single,start-end\n
+	"""
+
+    gpo_range: str = Field(default="", alias="com.nevion.dhd_xc3core.gpo_range")
+    """
+GPO Range\n
+GPO as ranges or values, e.g., start-end,single,start-end\n
+	"""
+
+    token: str = Field(default="", alias="com.nevion.dhd_xc3core.token")
+    """
+Token\n
+DHD Token\n
+	"""
+
+    user: str = Field(default="BCS", alias="com.nevion.dhd_xc3core.user")
+    """
+User\n
+DHD User\n
+	"""
+
+
+class CustomSettings_com_nevion_directout_prodigy_gpio_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.directout_prodigy_gpio-0.1.0"] = "com.nevion.directout_prodigy_gpio-0.1.0"
+
+    invert_gpio: bool = Field(default=False, alias="com.nevion.directout_prodigy_gpio.invert_gpio")
+    """
+Invert GPIOs\n
+	"""
+
+    keepalives: bool = Field(default=True, alias="com.nevion.emberplus.keepalives")
+    """
+Send keep-alives\n
+If selected, keep-alives will be used to determine reachability\n
+	"""
+
+    port: int = Field(default=9000, ge=0, le=65535, alias="com.nevion.emberplus.port")
+    """
+Port\n
+	"""
+
+    queue: bool = Field(default=True, alias="com.nevion.emberplus.queue")
+    """
+Request queueing\n
+	"""
+
+    suppress_illegal: bool = Field(default=False, alias="com.nevion.emberplus.suppress_illegal")
+    """
+Suppress illegal update warnings\n
+	"""
+
+    trace: bool = Field(default=False, alias="com.nevion.emberplus.trace")
+    """
+Tracing (logging intensive)\n
+	"""
+
+
 class CustomSettings_com_nevion_dse892_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.dse892-0.1.0"] = "com.nevion.dse892-0.1.0"
 
@@ -513,6 +667,10 @@ class CustomSettings_com_nevion_dyvi_0_1_0(DriverCustomSettings):
 
 class CustomSettings_com_nevion_electra_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.electra-0.1.0"] = "com.nevion.electra-0.1.0"
+
+
+class CustomSettings_com_nevion_elemental_live_01_01_01(DriverCustomSettings):
+    driver_id: Literal["com.nevion.elemental_live-01.01.01"] = "com.nevion.elemental_live-01.01.01"
 
 
 class CustomSettings_com_nevion_embrionix_sfp_0_1_0(DriverCustomSettings):
@@ -713,6 +871,27 @@ Defines which slot will be used for communication\n
 	"""
 
 
+class CustomSettings_com_nevion_evertz_quartz_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.evertz_quartz-0.1.0"] = "com.nevion.evertz_quartz-0.1.0"
+
+    destination: int = Field(default=32, ge=0, le=32, alias="com.nevion.evertz_quartz.destination")
+    """
+Destinations\n
+Max number of destinations\n
+	"""
+
+    port: int = Field(default=10023, ge=0, le=65535, alias="com.nevion.evertz_quartz.port")
+    """
+Port\n
+	"""
+
+    sources: int = Field(default=32, ge=0, le=32, alias="com.nevion.evertz_quartz.sources")
+    """
+Sources\n
+Max number of sources\n
+	"""
+
+
 class CustomSettings_com_nevion_flexAI_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.flexAI-0.1.0"] = "com.nevion.flexAI-0.1.0"
 
@@ -798,6 +977,16 @@ class CustomSettings_com_nevion_haivision_0_0_1(DriverCustomSettings):
     driver_id: Literal["com.nevion.haivision-0.0.1"] = "com.nevion.haivision-0.0.1"
 
 
+class CustomSettings_com_nevion_huawei_ce8800_6800_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.huawei_ce8800_6800-0.1.0"] = "com.nevion.huawei_ce8800_6800-0.1.0"
+
+    is_upstream: bool = Field(default=False, alias="com.nevion.huawei_ce8800_6800.is_upstream")
+    """
+Enable PIM Upstream\n
+PIM Upstream is supported only on CE6885 CE8855 with V300R0024 software\n
+	"""
+
+
 class CustomSettings_com_nevion_huawei_cloudengine_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.huawei_cloudengine-0.1.0"] = "com.nevion.huawei_cloudengine-0.1.0"
 
@@ -875,6 +1064,20 @@ class CustomSettings_com_nevion_lvb440_1_0_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.lvb440-1.0.0"] = "com.nevion.lvb440-1.0.0"
 
 
+class CustomSettings_com_nevion_m2lx_1_0_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.m2lx-1.0.0"] = "com.nevion.m2lx-1.0.0"
+
+    auto_start: bool = Field(default=True, alias="com.nevion.m2lx.auto_start")
+    """
+Automatically start event\n
+	"""
+
+    event_name: str = Field(default="", alias="com.nevion.m2lx.event_name")
+    """
+Event Name\n
+	"""
+
+
 class CustomSettings_com_nevion_maxiva_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.maxiva-0.1.0"] = "com.nevion.maxiva-0.1.0"
 
@@ -940,6 +1143,18 @@ Skip config apply checks (always different)\n
 Bulk config\n
 	"""
 
+    codecFormat: Literal["ASI", "Ancillary", "Audio", "Video"] = Field(
+        default="Video", alias="com.nevion.mock.codecFormat"
+    )
+    """
+Codec format type\n
+Possible values:\n
+	`ASI`: ASI\n
+	`Ancillary`: Ancillary\n
+	`Audio`: Audio\n
+	`Video`: Video (default)
+	"""
+
     delay: int = Field(default=0, ge=0, le=10000, alias="com.nevion.mock.delay")
     """
 Delay\n
@@ -984,6 +1199,12 @@ Number of GPIs. Automatically flips every 2.\n
     """
 #GPOs\n
 Number of GPOs\n
+	"""
+
+    num_hevc_modules: int = Field(default=0, ge=0, le=10, alias="com.nevion.mock.num_hevc_modules")
+    """
+#HEVCMods\n
+Number of HEVC modules\n
 	"""
 
     num_resource_modules: int = Field(default=0, ge=0, le=10, alias="com.nevion.mock.num_resource_modules")
@@ -1212,18 +1433,6 @@ Enable Max IS05 API version\n
 Configure IS05 API version to use max\n
 	"""
 
-    me80_port: int = Field(default=443, ge=0, le=65535, alias="com.nevion.nxl_me80.me80_port")
-    """
-NXL-ME80 Port\n
-NXL-ME80 port setting used for CTRL\n
-	"""
-
-    port: int = Field(default=80, ge=1, le=65535, alias="com.nevion.nxl_me80.port")
-    """
-Port\n
-The HTTP port used to reach the Node directly\n
-	"""
-
 
 class CustomSettings_com_nevion_openflow_0_0_1(DriverCustomSettings):
     driver_id: Literal["com.nevion.openflow-0.0.1"] = "com.nevion.openflow-0.0.1"
@@ -1350,6 +1559,56 @@ Enable Output(RX) flag notifications\n
 class CustomSettings_com_nevion_prismon_1_0_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.prismon-1.0.0"] = "com.nevion.prismon-1.0.0"
 
+    always_enable_rtp: bool = Field(default=False, alias="com.nevion.prismon.always_enable_rtp")
+    """
+Always enable RTP\n
+The "rtp_enabled" field in "transport_params" will always be set to true\n
+	"""
+
+    disable_rx_sdp: bool = Field(default=False, alias="com.nevion.prismon.disable_rx_sdp")
+    """
+Disable Rx SDP\n
+Configure this unit's receivers with regular transport parameters only\n
+	"""
+
+    disable_rx_sdp_with_null: bool = Field(default=True, alias="com.nevion.prismon.disable_rx_sdp_with_null")
+    """
+Disable Rx SDP with null\n
+Configures how RX SDPs are disabled. If unchecked, an empty string is used\n
+	"""
+
+    enable_bulk_config: bool = Field(default=False, alias="com.nevion.prismon.enable_bulk_config")
+    """
+Enable bulk config\n
+Configure this unit using bulk API\n
+	"""
+
+    enable_experimental_alarm: bool = Field(default=False, alias="com.nevion.prismon.enable_experimental_alarm")
+    """
+Enable experimental alarms using IS-07\n
+Enables experimental alarms over websockets using IS-07 on certain Vizrt devices. Disables alarms completely if disabled\n
+	"""
+
+    experimental_alarm_port: int | None = Field(
+        default=0, ge=0, le=65535, alias="com.nevion.prismon.experimental_alarm_port"
+    )
+    """
+Experimental alarm port\n
+HTTP port for location of experimental IS-07 alarm websocket. If empty or 0 it uses Port field instead\n
+	"""
+
+    is05_api_version: bool = Field(default=False, alias="com.nevion.prismon.is05_api_version")
+    """
+Enable Max IS05 API version\n
+Configure IS05 API version to use max\n
+	"""
+
+    port: int = Field(default=80, ge=1, le=65535, alias="com.nevion.prismon.port")
+    """
+Port\n
+The HTTP port used to reach the Node directly\n
+	"""
+
 
 class CustomSettings_com_nevion_probel_sw_p_08_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.probel_sw_p_08-0.1.0"] = "com.nevion.probel_sw_p_08-0.1.0"
@@ -1413,6 +1672,10 @@ Port\n
 	"""
 
 
+class CustomSettings_com_nevion_riedel_rrcs_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.riedel_rrcs-0.1.0"] = "com.nevion.riedel_rrcs-0.1.0"
+
+
 class CustomSettings_com_nevion_selenio_13p_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.selenio_13p-0.1.0"] = "com.nevion.selenio_13p-0.1.0"
 
@@ -1465,8 +1728,59 @@ LAN/WAN module association map\n
 	"""
 
 
+class CustomSettings_com_nevion_sencore_dmg_legacy_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.sencore_dmg_legacy-0.1.0"] = "com.nevion.sencore_dmg_legacy-0.1.0"
+
+    coder_ip_mapping: str = Field(default="", alias="com.nevion.sencore_dmg_legacy.coder_ip_mapping")
+    """
+Coder-IP mapping\n
+Coder module - IP module association map\n
+	"""
+
+    lan_wan_mapping: str = Field(default="", alias="com.nevion.sencore_dmg_legacy.lan_wan_mapping")
+    """
+LAN-WAN mapping\n
+LAN/WAN module association map\n
+	"""
+
+
 class CustomSettings_com_nevion_snell_probelrouter_0_0_1(DriverCustomSettings):
     driver_id: Literal["com.nevion.snell_probelrouter-0.0.1"] = "com.nevion.snell_probelrouter-0.0.1"
+
+
+class CustomSettings_com_nevion_sonifex_gpio_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.sonifex_gpio-0.1.0"] = "com.nevion.sonifex_gpio-0.1.0"
+
+    keepalives: bool = Field(default=True, alias="com.nevion.emberplus.keepalives")
+    """
+Send keep-alives\n
+If selected, keep-alives will be used to determine reachability\n
+	"""
+
+    port: int = Field(default=9000, ge=0, le=65535, alias="com.nevion.emberplus.port")
+    """
+Port\n
+	"""
+
+    queue: bool = Field(default=True, alias="com.nevion.emberplus.queue")
+    """
+Request queueing\n
+	"""
+
+    suppress_illegal: bool = Field(default=False, alias="com.nevion.emberplus.suppress_illegal")
+    """
+Suppress illegal update warnings\n
+	"""
+
+    trace: bool = Field(default=False, alias="com.nevion.emberplus.trace")
+    """
+Tracing (logging intensive)\n
+	"""
+
+    invert_gpio: bool = Field(default=False, alias="com.nevion.sonifex_gpio.invert_gpio")
+    """
+Invert GPIOs\n
+	"""
 
 
 class CustomSettings_com_nevion_sony_nxlk_ip50y_0_1_0(DriverCustomSettings):
@@ -1599,6 +1913,41 @@ x-api-key (configurable in SPG9000's System tab)\n
 	"""
 
 
+class CustomSettings_com_nevion_ssl_system_t_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.ssl_system_t-0.1.0"] = "com.nevion.ssl_system_t-0.1.0"
+
+    keepalives: bool = Field(default=True, alias="com.nevion.emberplus.keepalives")
+    """
+Send keep-alives\n
+If selected, keep-alives will be used to determine reachability\n
+	"""
+
+    port: int = Field(default=9000, ge=0, le=65535, alias="com.nevion.emberplus.port")
+    """
+Port\n
+	"""
+
+    queue: bool = Field(default=True, alias="com.nevion.emberplus.queue")
+    """
+Request queueing\n
+	"""
+
+    suppress_illegal: bool = Field(default=False, alias="com.nevion.emberplus.suppress_illegal")
+    """
+Suppress illegal update warnings\n
+	"""
+
+    trace: bool = Field(default=False, alias="com.nevion.emberplus.trace")
+    """
+Tracing (logging intensive)\n
+	"""
+
+    invert_gpio: bool = Field(default=False, alias="com.nevion.ssl_system_t.invert_gpio")
+    """
+Revert GPIOs (GPIOs are inverted on SystemT)\n
+	"""
+
+
 class CustomSettings_com_nevion_starfish_splicer_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.starfish_splicer-0.1.0"] = "com.nevion.starfish_splicer-0.1.0"
 
@@ -1607,6 +1956,10 @@ class CustomSettings_com_nevion_starfish_splicer_0_1_0(DriverCustomSettings):
 API Port\n
 The HTTP port used to reach the API of the device directly\n
 	"""
+
+
+class CustomSettings_com_nevion_streamdeck_studio_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.nevion.streamdeck_studio-0.1.0"] = "com.nevion.streamdeck_studio-0.1.0"
 
 
 class CustomSettings_com_nevion_sublime_0_1_0(DriverCustomSettings):
@@ -1667,6 +2020,15 @@ Possible values:\n
 	`2`: Half\n
 	`1`: 1/7th\n
 	`0`: Zero
+	"""
+
+    tally_character_set: Literal[0, 1] = Field(default=1, alias="com.nevion.tally.tally_character_set")
+    """
+Tally Character Set\n
+Character Set\n
+Possible values:\n
+	`0`: ASCII\n
+	`1`: UTF-16LE (default)
 	"""
 
     x_number_of_umd: int = Field(default=32, ge=1, le=256, alias="com.nevion.tally.x_number_of_umd")
@@ -1895,6 +2257,10 @@ class CustomSettings_com_nevion_zman_0_1_0(DriverCustomSettings):
     driver_id: Literal["com.nevion.zman-0.1.0"] = "com.nevion.zman-0.1.0"
 
 
+class CustomSettings_com_sony_MLS_Manager_1_0(DriverCustomSettings):
+    driver_id: Literal["com.sony.MLS-Manager-1.0"] = "com.sony.MLS-Manager-1.0"
+
+
 class CustomSettings_com_sony_MLS_X1_1_0(DriverCustomSettings):
     driver_id: Literal["com.sony.MLS-X1-1.0"] = "com.sony.MLS-X1-1.0"
 
@@ -1927,6 +2293,10 @@ Possible values:\n
     """
 Custom matrix ID\n
 	"""
+
+
+class CustomSettings_com_sony_MLS_X1_API_1_0(DriverCustomSettings):
+    driver_id: Literal["com.sony.MLS-X1_API-1.0"] = "com.sony.MLS-X1_API-1.0"
 
 
 class CustomSettings_com_sony_Panel_1_0(DriverCustomSettings):
@@ -2056,6 +2426,10 @@ Typically http://[VIP address]/api\n
 	"""
 
 
+class CustomSettings_com_sony_generic_ccm_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.sony.generic_ccm-0.1.0"] = "com.sony.generic_ccm-0.1.0"
+
+
 class CustomSettings_com_sony_generic_external_control_1_0(DriverCustomSettings):
     driver_id: Literal["com.sony.generic_external_control-1.0"] = "com.sony.generic_external_control-1.0"
 
@@ -2081,6 +2455,15 @@ Possible values:\n
     matrixId: str = Field(default="", alias="matrixId")
     """
 Custom matrix ID\n
+	"""
+
+
+class CustomSettings_com_sony_mks_1_0_0(DriverCustomSettings):
+    driver_id: Literal["com.sony.mks-1.0.0"] = "com.sony.mks-1.0.0"
+
+    uuid: str = Field(default="", alias="com.sony.mks.uuid")
+    """
+MKS Panel UUID\n
 	"""
 
 
@@ -2148,7 +2531,50 @@ Tracing (logging intensive)\n
 	"""
 
 
+class CustomSettings_com_sony_sony_sdcp_group_all_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.sony.sony_sdcp_group_all-0.1.0"] = "com.sony.sony_sdcp_group_all-0.1.0"
+
+    community: str = Field(default="SONY", alias="com.nevion.sdcp.community")
+    """
+Community\n
+Enter custom community string default ('SONY')\n
+	"""
+
+    groupId: int = Field(default=0, alias="com.nevion.sdcp.groupId")
+    """
+GroupId\n
+GroupId for monitor\n
+	"""
+
+    port: int = Field(default=53484, ge=0, le=65535, alias="com.nevion.sdcp.port")
+    """
+Port\n
+	"""
+
+
+class CustomSettings_com_sony_sony_sdcp_single_0_1_0(DriverCustomSettings):
+    driver_id: Literal["com.sony.sony_sdcp_single-0.1.0"] = "com.sony.sony_sdcp_single-0.1.0"
+
+    community: str = Field(default="SONY", alias="com.nevion.sdcp.community")
+    """
+Community\n
+Enter custom community string default ('SONY')\n
+	"""
+
+    port: int = Field(default=53484, ge=0, le=65535, alias="com.nevion.sdcp.port")
+    """
+Port\n
+	"""
+
+    unitId: int = Field(default=1, alias="com.nevion.sdcp.unitId")
+    """
+UnitId\n
+UnitId for monitor\n
+	"""
+
+
 DRIVER_ID_TO_CUSTOM_SETTINGS: dict[str, type[DriverCustomSettings]] = {
+    "com.dante.DDM-0.1.0": CustomSettings_com_dante_DDM_0_1_0,
     "com.nevion.NMOS-0.1.0": CustomSettings_com_nevion_NMOS_0_1_0,
     "com.nevion.NMOS_multidevice-0.1.0": CustomSettings_com_nevion_NMOS_multidevice_0_1_0,
     "com.nevion.abb_dpa_upscale_st-0.1.0": CustomSettings_com_nevion_abb_dpa_upscale_st_0_1_0,
@@ -2161,8 +2587,9 @@ DRIVER_ID_TO_CUSTOM_SETTINGS: dict[str, type[DriverCustomSettings]] = {
     "com.nevion.amethyst3-0.1.0": CustomSettings_com_nevion_amethyst3_0_1_0,
     "com.nevion.anubis-0.1.0": CustomSettings_com_nevion_anubis_0_1_0,
     "com.nevion.appeartv_x_platform-0.2.0": CustomSettings_com_nevion_appeartv_x_platform_0_2_0,
-    "com.nevion.appeartv_x_platform_legacy-0.1.0": CustomSettings_com_nevion_appeartv_x_platform_legacy_0_1_0,
+    "com.nevion.appeartv_x_platform_legacy-0.2.0": CustomSettings_com_nevion_appeartv_x_platform_legacy_0_2_0,
     "com.nevion.appeartv_x_platform_static-0.1.0": CustomSettings_com_nevion_appeartv_x_platform_static_0_1_0,
+    "com.nevion.appeartv_x_platform_static_legacy-0.1.0": CustomSettings_com_nevion_appeartv_x_platform_static_legacy_0_1_0,
     "com.nevion.archwave_unet-0.1.0": CustomSettings_com_nevion_archwave_unet_0_1_0,
     "com.nevion.arista-0.1.0": CustomSettings_com_nevion_arista_0_1_0,
     "com.nevion.ateme_cm4101-0.1.0": CustomSettings_com_nevion_ateme_cm4101_0_1_0,
@@ -2192,9 +2619,12 @@ DRIVER_ID_TO_CUSTOM_SETTINGS: dict[str, type[DriverCustomSettings]] = {
     "com.nevion.demo-tns-0.1.0": CustomSettings_com_nevion_demo_tns_0_1_0,
     "com.nevion.device_up_driver-0.1.0": CustomSettings_com_nevion_device_up_driver_0_1_0,
     "com.nevion.dhd_series52-0.1.0": CustomSettings_com_nevion_dhd_series52_0_1_0,
+    "com.nevion.dhd_xc3core-0.1.0": CustomSettings_com_nevion_dhd_xc3core_0_1_0,
+    "com.nevion.directout_prodigy_gpio-0.1.0": CustomSettings_com_nevion_directout_prodigy_gpio_0_1_0,
     "com.nevion.dse892-0.1.0": CustomSettings_com_nevion_dse892_0_1_0,
     "com.nevion.dyvi-0.1.0": CustomSettings_com_nevion_dyvi_0_1_0,
     "com.nevion.electra-0.1.0": CustomSettings_com_nevion_electra_0_1_0,
+    "com.nevion.elemental_live-01.01.01": CustomSettings_com_nevion_elemental_live_01_01_01,
     "com.nevion.embrionix_sfp-0.1.0": CustomSettings_com_nevion_embrionix_sfp_0_1_0,
     "com.nevion.emerge_enterprise-0.0.1": CustomSettings_com_nevion_emerge_enterprise_0_0_1,
     "com.nevion.emerge_openflow-0.0.1": CustomSettings_com_nevion_emerge_openflow_0_0_1,
@@ -2214,6 +2644,7 @@ DRIVER_ID_TO_CUSTOM_SETTINGS: dict[str, type[DriverCustomSettings]] = {
     "com.nevion.evertz_7880ipg8_10ge2-0.1.0": CustomSettings_com_nevion_evertz_7880ipg8_10ge2_0_1_0,
     "com.nevion.evertz_7882dec-0.1.0": CustomSettings_com_nevion_evertz_7882dec_0_1_0,
     "com.nevion.evertz_7882enc-0.1.0": CustomSettings_com_nevion_evertz_7882enc_0_1_0,
+    "com.nevion.evertz_quartz-0.1.0": CustomSettings_com_nevion_evertz_quartz_0_1_0,
     "com.nevion.flexAI-0.1.0": CustomSettings_com_nevion_flexAI_0_1_0,
     "com.nevion.generic_emberplus-0.1.0": CustomSettings_com_nevion_generic_emberplus_0_1_0,
     "com.nevion.generic_snmp-0.1.0": CustomSettings_com_nevion_generic_snmp_0_1_0,
@@ -2221,6 +2652,7 @@ DRIVER_ID_TO_CUSTOM_SETTINGS: dict[str, type[DriverCustomSettings]] = {
     "com.nevion.gredos-02.22.01": CustomSettings_com_nevion_gredos_02_22_01,
     "com.nevion.gv_kahuna-0.1.0": CustomSettings_com_nevion_gv_kahuna_0_1_0,
     "com.nevion.haivision-0.0.1": CustomSettings_com_nevion_haivision_0_0_1,
+    "com.nevion.huawei_ce8800_6800-0.1.0": CustomSettings_com_nevion_huawei_ce8800_6800_0_1_0,
     "com.nevion.huawei_cloudengine-0.1.0": CustomSettings_com_nevion_huawei_cloudengine_0_1_0,
     "com.nevion.huawei_netengine-0.1.0": CustomSettings_com_nevion_huawei_netengine_0_1_0,
     "com.nevion.iothink-0.1.0": CustomSettings_com_nevion_iothink_0_1_0,
@@ -2231,6 +2663,7 @@ DRIVER_ID_TO_CUSTOM_SETTINGS: dict[str, type[DriverCustomSettings]] = {
     "com.nevion.lawo_ravenna-0.1.0": CustomSettings_com_nevion_lawo_ravenna_0_1_0,
     "com.nevion.liebert_nx-0.1.0": CustomSettings_com_nevion_liebert_nx_0_1_0,
     "com.nevion.lvb440-1.0.0": CustomSettings_com_nevion_lvb440_1_0_0,
+    "com.nevion.m2lx-1.0.0": CustomSettings_com_nevion_m2lx_1_0_0,
     "com.nevion.maxiva-0.1.0": CustomSettings_com_nevion_maxiva_0_1_0,
     "com.nevion.maxiva_uaxop4p6e-0.1.0": CustomSettings_com_nevion_maxiva_uaxop4p6e_0_1_0,
     "com.nevion.maxiva_uaxt30uc-0.1.0": CustomSettings_com_nevion_maxiva_uaxt30uc_0_1_0,
@@ -2258,13 +2691,18 @@ DRIVER_ID_TO_CUSTOM_SETTINGS: dict[str, type[DriverCustomSettings]] = {
     "com.nevion.prismon-1.0.0": CustomSettings_com_nevion_prismon_1_0_0,
     "com.nevion.probel_sw_p_08-0.1.0": CustomSettings_com_nevion_probel_sw_p_08_0_1_0,
     "com.nevion.r3lay-0.1.0": CustomSettings_com_nevion_r3lay_0_1_0,
+    "com.nevion.riedel_rrcs-0.1.0": CustomSettings_com_nevion_riedel_rrcs_0_1_0,
     "com.nevion.selenio_13p-0.1.0": CustomSettings_com_nevion_selenio_13p_0_1_0,
     "com.nevion.sencore_dmg-0.1.0": CustomSettings_com_nevion_sencore_dmg_0_1_0,
+    "com.nevion.sencore_dmg_legacy-0.1.0": CustomSettings_com_nevion_sencore_dmg_legacy_0_1_0,
     "com.nevion.snell_probelrouter-0.0.1": CustomSettings_com_nevion_snell_probelrouter_0_0_1,
+    "com.nevion.sonifex_gpio-0.1.0": CustomSettings_com_nevion_sonifex_gpio_0_1_0,
     "com.nevion.sony_nxlk-ip50y-0.1.0": CustomSettings_com_nevion_sony_nxlk_ip50y_0_1_0,
     "com.nevion.sony_nxlk-ip51y-0.1.0": CustomSettings_com_nevion_sony_nxlk_ip51y_0_1_0,
     "com.nevion.spg9000-0.1.0": CustomSettings_com_nevion_spg9000_0_1_0,
+    "com.nevion.ssl_system_t-0.1.0": CustomSettings_com_nevion_ssl_system_t_0_1_0,
     "com.nevion.starfish_splicer-0.1.0": CustomSettings_com_nevion_starfish_splicer_0_1_0,
+    "com.nevion.streamdeck_studio-0.1.0": CustomSettings_com_nevion_streamdeck_studio_0_1_0,
     "com.nevion.sublime-0.1.0": CustomSettings_com_nevion_sublime_0_1_0,
     "com.nevion.tag_mcm9000-0.1.0": CustomSettings_com_nevion_tag_mcm9000_0_1_0,
     "com.nevion.tag_mcs-0.1.0": CustomSettings_com_nevion_tag_mcs_0_1_0,
@@ -2296,17 +2734,24 @@ DRIVER_ID_TO_CUSTOM_SETTINGS: dict[str, type[DriverCustomSettings]] = {
     "com.nevion.virtuoso_re-0.1.0": CustomSettings_com_nevion_virtuoso_re_0_1_0,
     "com.nevion.vizrt_vizengine-0.1.0": CustomSettings_com_nevion_vizrt_vizengine_0_1_0,
     "com.nevion.zman-0.1.0": CustomSettings_com_nevion_zman_0_1_0,
+    "com.sony.MLS-Manager-1.0": CustomSettings_com_sony_MLS_Manager_1_0,
     "com.sony.MLS-X1-1.0": CustomSettings_com_sony_MLS_X1_1_0,
+    "com.sony.MLS-X1_API-1.0": CustomSettings_com_sony_MLS_X1_API_1_0,
     "com.sony.Panel-1.0": CustomSettings_com_sony_Panel_1_0,
     "com.sony.SC1-1.0": CustomSettings_com_sony_SC1_1_0,
     "com.sony.XVS-G1-1.0": CustomSettings_com_sony_XVS_G1_1_0,
     "com.sony.cna2-0.1.0": CustomSettings_com_sony_cna2_0_1_0,
+    "com.sony.generic_ccm-0.1.0": CustomSettings_com_sony_generic_ccm_0_1_0,
     "com.sony.generic_external_control-1.0": CustomSettings_com_sony_generic_external_control_1_0,
+    "com.sony.mks-1.0.0": CustomSettings_com_sony_mks_1_0_0,
     "com.sony.nsbus_generic_router-1.0": CustomSettings_com_sony_nsbus_generic_router_1_0,
     "com.sony.rcp3500-0.1.0": CustomSettings_com_sony_rcp3500_0_1_0,
+    "com.sony.sony_sdcp_group_all-0.1.0": CustomSettings_com_sony_sony_sdcp_group_all_0_1_0,
+    "com.sony.sony_sdcp_single-0.1.0": CustomSettings_com_sony_sony_sdcp_single_0_1_0,
 }
 
 DriverLiteral = Literal[
+    "com.dante.DDM-0.1.0",
     "com.nevion.NMOS-0.1.0",
     "com.nevion.NMOS_multidevice-0.1.0",
     "com.nevion.abb_dpa_upscale_st-0.1.0",
@@ -2319,8 +2764,9 @@ DriverLiteral = Literal[
     "com.nevion.amethyst3-0.1.0",
     "com.nevion.anubis-0.1.0",
     "com.nevion.appeartv_x_platform-0.2.0",
-    "com.nevion.appeartv_x_platform_legacy-0.1.0",
+    "com.nevion.appeartv_x_platform_legacy-0.2.0",
     "com.nevion.appeartv_x_platform_static-0.1.0",
+    "com.nevion.appeartv_x_platform_static_legacy-0.1.0",
     "com.nevion.archwave_unet-0.1.0",
     "com.nevion.arista-0.1.0",
     "com.nevion.ateme_cm4101-0.1.0",
@@ -2350,9 +2796,12 @@ DriverLiteral = Literal[
     "com.nevion.demo-tns-0.1.0",
     "com.nevion.device_up_driver-0.1.0",
     "com.nevion.dhd_series52-0.1.0",
+    "com.nevion.dhd_xc3core-0.1.0",
+    "com.nevion.directout_prodigy_gpio-0.1.0",
     "com.nevion.dse892-0.1.0",
     "com.nevion.dyvi-0.1.0",
     "com.nevion.electra-0.1.0",
+    "com.nevion.elemental_live-01.01.01",
     "com.nevion.embrionix_sfp-0.1.0",
     "com.nevion.emerge_enterprise-0.0.1",
     "com.nevion.emerge_openflow-0.0.1",
@@ -2372,6 +2821,7 @@ DriverLiteral = Literal[
     "com.nevion.evertz_7880ipg8_10ge2-0.1.0",
     "com.nevion.evertz_7882dec-0.1.0",
     "com.nevion.evertz_7882enc-0.1.0",
+    "com.nevion.evertz_quartz-0.1.0",
     "com.nevion.flexAI-0.1.0",
     "com.nevion.generic_emberplus-0.1.0",
     "com.nevion.generic_snmp-0.1.0",
@@ -2379,6 +2829,7 @@ DriverLiteral = Literal[
     "com.nevion.gredos-02.22.01",
     "com.nevion.gv_kahuna-0.1.0",
     "com.nevion.haivision-0.0.1",
+    "com.nevion.huawei_ce8800_6800-0.1.0",
     "com.nevion.huawei_cloudengine-0.1.0",
     "com.nevion.huawei_netengine-0.1.0",
     "com.nevion.iothink-0.1.0",
@@ -2389,6 +2840,7 @@ DriverLiteral = Literal[
     "com.nevion.lawo_ravenna-0.1.0",
     "com.nevion.liebert_nx-0.1.0",
     "com.nevion.lvb440-1.0.0",
+    "com.nevion.m2lx-1.0.0",
     "com.nevion.maxiva-0.1.0",
     "com.nevion.maxiva_uaxop4p6e-0.1.0",
     "com.nevion.maxiva_uaxt30uc-0.1.0",
@@ -2416,13 +2868,18 @@ DriverLiteral = Literal[
     "com.nevion.prismon-1.0.0",
     "com.nevion.probel_sw_p_08-0.1.0",
     "com.nevion.r3lay-0.1.0",
+    "com.nevion.riedel_rrcs-0.1.0",
     "com.nevion.selenio_13p-0.1.0",
     "com.nevion.sencore_dmg-0.1.0",
+    "com.nevion.sencore_dmg_legacy-0.1.0",
     "com.nevion.snell_probelrouter-0.0.1",
+    "com.nevion.sonifex_gpio-0.1.0",
     "com.nevion.sony_nxlk-ip50y-0.1.0",
     "com.nevion.sony_nxlk-ip51y-0.1.0",
     "com.nevion.spg9000-0.1.0",
+    "com.nevion.ssl_system_t-0.1.0",
     "com.nevion.starfish_splicer-0.1.0",
+    "com.nevion.streamdeck_studio-0.1.0",
     "com.nevion.sublime-0.1.0",
     "com.nevion.tag_mcm9000-0.1.0",
     "com.nevion.tag_mcs-0.1.0",
@@ -2454,20 +2911,27 @@ DriverLiteral = Literal[
     "com.nevion.virtuoso_re-0.1.0",
     "com.nevion.vizrt_vizengine-0.1.0",
     "com.nevion.zman-0.1.0",
+    "com.sony.MLS-Manager-1.0",
     "com.sony.MLS-X1-1.0",
+    "com.sony.MLS-X1_API-1.0",
     "com.sony.Panel-1.0",
     "com.sony.SC1-1.0",
     "com.sony.XVS-G1-1.0",
     "com.sony.cna2-0.1.0",
+    "com.sony.generic_ccm-0.1.0",
     "com.sony.generic_external_control-1.0",
+    "com.sony.mks-1.0.0",
     "com.sony.nsbus_generic_router-1.0",
     "com.sony.rcp3500-0.1.0",
+    "com.sony.sony_sdcp_group_all-0.1.0",
+    "com.sony.sony_sdcp_single-0.1.0",
 ]
 
 # Important:
 # To make the discriminator work properly, the custom settings model must be included in the Union type!
 # This must be statically typed in order to make intellisense work, we can't reuse DRIVER_ID_TO_CUSTOM_SETTINGS here
 CustomSettings = Union[  # noqa: UP007 - kept as typing.Union for the pydantic discriminator
+    CustomSettings_com_dante_DDM_0_1_0,
     CustomSettings_com_nevion_NMOS_0_1_0,
     CustomSettings_com_nevion_NMOS_multidevice_0_1_0,
     CustomSettings_com_nevion_abb_dpa_upscale_st_0_1_0,
@@ -2480,8 +2944,9 @@ CustomSettings = Union[  # noqa: UP007 - kept as typing.Union for the pydantic d
     CustomSettings_com_nevion_amethyst3_0_1_0,
     CustomSettings_com_nevion_anubis_0_1_0,
     CustomSettings_com_nevion_appeartv_x_platform_0_2_0,
-    CustomSettings_com_nevion_appeartv_x_platform_legacy_0_1_0,
+    CustomSettings_com_nevion_appeartv_x_platform_legacy_0_2_0,
     CustomSettings_com_nevion_appeartv_x_platform_static_0_1_0,
+    CustomSettings_com_nevion_appeartv_x_platform_static_legacy_0_1_0,
     CustomSettings_com_nevion_archwave_unet_0_1_0,
     CustomSettings_com_nevion_arista_0_1_0,
     CustomSettings_com_nevion_ateme_cm4101_0_1_0,
@@ -2511,9 +2976,12 @@ CustomSettings = Union[  # noqa: UP007 - kept as typing.Union for the pydantic d
     CustomSettings_com_nevion_demo_tns_0_1_0,
     CustomSettings_com_nevion_device_up_driver_0_1_0,
     CustomSettings_com_nevion_dhd_series52_0_1_0,
+    CustomSettings_com_nevion_dhd_xc3core_0_1_0,
+    CustomSettings_com_nevion_directout_prodigy_gpio_0_1_0,
     CustomSettings_com_nevion_dse892_0_1_0,
     CustomSettings_com_nevion_dyvi_0_1_0,
     CustomSettings_com_nevion_electra_0_1_0,
+    CustomSettings_com_nevion_elemental_live_01_01_01,
     CustomSettings_com_nevion_embrionix_sfp_0_1_0,
     CustomSettings_com_nevion_emerge_enterprise_0_0_1,
     CustomSettings_com_nevion_emerge_openflow_0_0_1,
@@ -2533,6 +3001,7 @@ CustomSettings = Union[  # noqa: UP007 - kept as typing.Union for the pydantic d
     CustomSettings_com_nevion_evertz_7880ipg8_10ge2_0_1_0,
     CustomSettings_com_nevion_evertz_7882dec_0_1_0,
     CustomSettings_com_nevion_evertz_7882enc_0_1_0,
+    CustomSettings_com_nevion_evertz_quartz_0_1_0,
     CustomSettings_com_nevion_flexAI_0_1_0,
     CustomSettings_com_nevion_generic_emberplus_0_1_0,
     CustomSettings_com_nevion_generic_snmp_0_1_0,
@@ -2540,6 +3009,7 @@ CustomSettings = Union[  # noqa: UP007 - kept as typing.Union for the pydantic d
     CustomSettings_com_nevion_gredos_02_22_01,
     CustomSettings_com_nevion_gv_kahuna_0_1_0,
     CustomSettings_com_nevion_haivision_0_0_1,
+    CustomSettings_com_nevion_huawei_ce8800_6800_0_1_0,
     CustomSettings_com_nevion_huawei_cloudengine_0_1_0,
     CustomSettings_com_nevion_huawei_netengine_0_1_0,
     CustomSettings_com_nevion_iothink_0_1_0,
@@ -2550,6 +3020,7 @@ CustomSettings = Union[  # noqa: UP007 - kept as typing.Union for the pydantic d
     CustomSettings_com_nevion_lawo_ravenna_0_1_0,
     CustomSettings_com_nevion_liebert_nx_0_1_0,
     CustomSettings_com_nevion_lvb440_1_0_0,
+    CustomSettings_com_nevion_m2lx_1_0_0,
     CustomSettings_com_nevion_maxiva_0_1_0,
     CustomSettings_com_nevion_maxiva_uaxop4p6e_0_1_0,
     CustomSettings_com_nevion_maxiva_uaxt30uc_0_1_0,
@@ -2577,13 +3048,18 @@ CustomSettings = Union[  # noqa: UP007 - kept as typing.Union for the pydantic d
     CustomSettings_com_nevion_prismon_1_0_0,
     CustomSettings_com_nevion_probel_sw_p_08_0_1_0,
     CustomSettings_com_nevion_r3lay_0_1_0,
+    CustomSettings_com_nevion_riedel_rrcs_0_1_0,
     CustomSettings_com_nevion_selenio_13p_0_1_0,
     CustomSettings_com_nevion_sencore_dmg_0_1_0,
+    CustomSettings_com_nevion_sencore_dmg_legacy_0_1_0,
     CustomSettings_com_nevion_snell_probelrouter_0_0_1,
+    CustomSettings_com_nevion_sonifex_gpio_0_1_0,
     CustomSettings_com_nevion_sony_nxlk_ip50y_0_1_0,
     CustomSettings_com_nevion_sony_nxlk_ip51y_0_1_0,
     CustomSettings_com_nevion_spg9000_0_1_0,
+    CustomSettings_com_nevion_ssl_system_t_0_1_0,
     CustomSettings_com_nevion_starfish_splicer_0_1_0,
+    CustomSettings_com_nevion_streamdeck_studio_0_1_0,
     CustomSettings_com_nevion_sublime_0_1_0,
     CustomSettings_com_nevion_tag_mcm9000_0_1_0,
     CustomSettings_com_nevion_tag_mcs_0_1_0,
@@ -2615,14 +3091,20 @@ CustomSettings = Union[  # noqa: UP007 - kept as typing.Union for the pydantic d
     CustomSettings_com_nevion_virtuoso_re_0_1_0,
     CustomSettings_com_nevion_vizrt_vizengine_0_1_0,
     CustomSettings_com_nevion_zman_0_1_0,
+    CustomSettings_com_sony_MLS_Manager_1_0,
     CustomSettings_com_sony_MLS_X1_1_0,
+    CustomSettings_com_sony_MLS_X1_API_1_0,
     CustomSettings_com_sony_Panel_1_0,
     CustomSettings_com_sony_SC1_1_0,
     CustomSettings_com_sony_XVS_G1_1_0,
     CustomSettings_com_sony_cna2_0_1_0,
+    CustomSettings_com_sony_generic_ccm_0_1_0,
     CustomSettings_com_sony_generic_external_control_1_0,
+    CustomSettings_com_sony_mks_1_0_0,
     CustomSettings_com_sony_nsbus_generic_router_1_0,
     CustomSettings_com_sony_rcp3500_0_1_0,
+    CustomSettings_com_sony_sony_sdcp_group_all_0_1_0,
+    CustomSettings_com_sony_sony_sdcp_single_0_1_0,
 ]
 
 # used for generic typing to ensure intellisense and correct typing

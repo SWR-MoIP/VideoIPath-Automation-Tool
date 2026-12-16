@@ -18,6 +18,11 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
 
     @overload
     def create_device_from_discovered_device(
+        self, discovered_device_id: str, driver: Literal["com.dante.DDM-0.1.0"], suggested_config_index: int = 0
+    ) -> InventoryDevice[CustomSettings_com_dante_DDM_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
         self, discovered_device_id: str, driver: Literal["com.nevion.NMOS-0.1.0"], suggested_config_index: int = 0
     ) -> InventoryDevice[CustomSettings_com_nevion_NMOS_0_1_0]: ...
 
@@ -107,9 +112,9 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
     def create_device_from_discovered_device(
         self,
         discovered_device_id: str,
-        driver: Literal["com.nevion.appeartv_x_platform_legacy-0.1.0"],
+        driver: Literal["com.nevion.appeartv_x_platform_legacy-0.2.0"],
         suggested_config_index: int = 0,
-    ) -> InventoryDevice[CustomSettings_com_nevion_appeartv_x_platform_legacy_0_1_0]: ...
+    ) -> InventoryDevice[CustomSettings_com_nevion_appeartv_x_platform_legacy_0_2_0]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -118,6 +123,14 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
         driver: Literal["com.nevion.appeartv_x_platform_static-0.1.0"],
         suggested_config_index: int = 0,
     ) -> InventoryDevice[CustomSettings_com_nevion_appeartv_x_platform_static_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.nevion.appeartv_x_platform_static_legacy-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_appeartv_x_platform_static_legacy_0_1_0]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -305,6 +318,22 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
 
     @overload
     def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.nevion.dhd_xc3core-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_dhd_xc3core_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.nevion.directout_prodigy_gpio-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_directout_prodigy_gpio_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
         self, discovered_device_id: str, driver: Literal["com.nevion.dse892-0.1.0"], suggested_config_index: int = 0
     ) -> InventoryDevice[CustomSettings_com_nevion_dse892_0_1_0]: ...
 
@@ -317,6 +346,14 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
     def create_device_from_discovered_device(
         self, discovered_device_id: str, driver: Literal["com.nevion.electra-0.1.0"], suggested_config_index: int = 0
     ) -> InventoryDevice[CustomSettings_com_nevion_electra_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.nevion.elemental_live-01.01.01"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_elemental_live_01_01_01]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -472,6 +509,14 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
 
     @overload
     def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.nevion.evertz_quartz-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_evertz_quartz_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
         self, discovered_device_id: str, driver: Literal["com.nevion.flexAI-0.1.0"], suggested_config_index: int = 0
     ) -> InventoryDevice[CustomSettings_com_nevion_flexAI_0_1_0]: ...
 
@@ -513,6 +558,14 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
     def create_device_from_discovered_device(
         self, discovered_device_id: str, driver: Literal["com.nevion.haivision-0.0.1"], suggested_config_index: int = 0
     ) -> InventoryDevice[CustomSettings_com_nevion_haivision_0_0_1]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.nevion.huawei_ce8800_6800-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_huawei_ce8800_6800_0_1_0]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -578,6 +631,11 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
     def create_device_from_discovered_device(
         self, discovered_device_id: str, driver: Literal["com.nevion.lvb440-1.0.0"], suggested_config_index: int = 0
     ) -> InventoryDevice[CustomSettings_com_nevion_lvb440_1_0_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self, discovered_device_id: str, driver: Literal["com.nevion.m2lx-1.0.0"], suggested_config_index: int = 0
+    ) -> InventoryDevice[CustomSettings_com_nevion_m2lx_1_0_0]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -739,6 +797,14 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
     def create_device_from_discovered_device(
         self,
         discovered_device_id: str,
+        driver: Literal["com.nevion.riedel_rrcs-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_riedel_rrcs_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
         driver: Literal["com.nevion.selenio_13p-0.1.0"],
         suggested_config_index: int = 0,
     ) -> InventoryDevice[CustomSettings_com_nevion_selenio_13p_0_1_0]: ...
@@ -755,9 +821,25 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
     def create_device_from_discovered_device(
         self,
         discovered_device_id: str,
+        driver: Literal["com.nevion.sencore_dmg_legacy-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_sencore_dmg_legacy_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
         driver: Literal["com.nevion.snell_probelrouter-0.0.1"],
         suggested_config_index: int = 0,
     ) -> InventoryDevice[CustomSettings_com_nevion_snell_probelrouter_0_0_1]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.nevion.sonifex_gpio-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_sonifex_gpio_0_1_0]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -784,9 +866,25 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
     def create_device_from_discovered_device(
         self,
         discovered_device_id: str,
+        driver: Literal["com.nevion.ssl_system_t-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_ssl_system_t_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
         driver: Literal["com.nevion.starfish_splicer-0.1.0"],
         suggested_config_index: int = 0,
     ) -> InventoryDevice[CustomSettings_com_nevion_starfish_splicer_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.nevion.streamdeck_studio-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_nevion_streamdeck_studio_0_1_0]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -978,8 +1076,18 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
 
     @overload
     def create_device_from_discovered_device(
+        self, discovered_device_id: str, driver: Literal["com.sony.MLS-Manager-1.0"], suggested_config_index: int = 0
+    ) -> InventoryDevice[CustomSettings_com_sony_MLS_Manager_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
         self, discovered_device_id: str, driver: Literal["com.sony.MLS-X1-1.0"], suggested_config_index: int = 0
     ) -> InventoryDevice[CustomSettings_com_sony_MLS_X1_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self, discovered_device_id: str, driver: Literal["com.sony.MLS-X1_API-1.0"], suggested_config_index: int = 0
+    ) -> InventoryDevice[CustomSettings_com_sony_MLS_X1_API_1_0]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -1003,11 +1111,21 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
 
     @overload
     def create_device_from_discovered_device(
+        self, discovered_device_id: str, driver: Literal["com.sony.generic_ccm-0.1.0"], suggested_config_index: int = 0
+    ) -> InventoryDevice[CustomSettings_com_sony_generic_ccm_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
         self,
         discovered_device_id: str,
         driver: Literal["com.sony.generic_external_control-1.0"],
         suggested_config_index: int = 0,
     ) -> InventoryDevice[CustomSettings_com_sony_generic_external_control_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self, discovered_device_id: str, driver: Literal["com.sony.mks-1.0.0"], suggested_config_index: int = 0
+    ) -> InventoryDevice[CustomSettings_com_sony_mks_1_0_0]: ...
 
     @overload
     def create_device_from_discovered_device(
@@ -1021,6 +1139,22 @@ class InventoryCreateDeviceFromDiscoveredDeviceMixin:
     def create_device_from_discovered_device(
         self, discovered_device_id: str, driver: Literal["com.sony.rcp3500-0.1.0"], suggested_config_index: int = 0
     ) -> InventoryDevice[CustomSettings_com_sony_rcp3500_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.sony.sony_sdcp_group_all-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_sony_sony_sdcp_group_all_0_1_0]: ...
+
+    @overload
+    def create_device_from_discovered_device(
+        self,
+        discovered_device_id: str,
+        driver: Literal["com.sony.sony_sdcp_single-0.1.0"],
+        suggested_config_index: int = 0,
+    ) -> InventoryDevice[CustomSettings_com_sony_sony_sdcp_single_0_1_0]: ...
 
     # ------------------------------
     #  End Auto-Generated Overloads

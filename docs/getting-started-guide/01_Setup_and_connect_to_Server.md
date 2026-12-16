@@ -52,7 +52,7 @@ app = VideoIPathApp()
 
 # Example: Get the server version
 print(app.get_server_version())
-# > 2024.4.30
+# > 2025.4.30
 ```
 
 ## Example 2: Establishing a Connection to the VideoIPath Server via parameters
@@ -66,7 +66,7 @@ app = VideoIPathApp(server_address="10.1.100.10", username="api-user", password=
 
 # Example: Get the server version
 print(app.get_server_version())
-# > 2024.4.30
+# > 2025.4.30
 ```
 
 ## Additional Information
